@@ -26,7 +26,7 @@ from schemas.record import (
     TreatmentRecordResponse,
     TreatmentRecordUpdate,
 )
-from services.audit_logger import log_event
+from services.audit_logger import add_audit_event, log_event
 from services.images import validate_image_bytes
 
 
@@ -329,8 +329,8 @@ def update_treatment_record(
 
     if data.treatment_name is not None:
         record.treatment_name = data.treatment_name.strip()
-    if data.tooth_number is not None:
-        record.tooth_number = data.tooth_number.strip()
+    if "tooth_number" in data.model_fields_set:
+        record.tooth_number = (data.tooth_number or "").strip() or None
     if data.value_of_work is not None:
         record.value_of_work = _quantize_money(data.value_of_work)
     if data.doctor_id is not None:
@@ -340,12 +340,9 @@ def update_treatment_record(
         record.doctor_id = data.doctor_id
     if data.date is not None:
         record.date = data.date
-    if data.notes is not None:
-        record.notes = data.notes
-    db.commit()
-    db.refresh(record)
-
-    log_event(
+    if "notes" in data.model_fields_set:
+        record.notes = (data.notes or "").strip() or None
+    add_audit_event(
         db=db,
         action=AuditAction.UPDATE,
         resource="treatment_record",
@@ -354,6 +351,8 @@ def update_treatment_record(
         ip_address=ip_address,
         extra={"changed_fields": list(data.model_dump(exclude_unset=True).keys())},
     )
+    db.commit()
+    db.refresh(record)
 
     return compute_treatment_record_response(record)
 

@@ -105,10 +105,10 @@ export interface TreatmentRecordUpdate {
   doctor_id?: number
   date?: string
   treatment_name?: string
-  tooth_number?: string
+  tooth_number?: string | null
   value_of_work?: number | string
   down_payment_amount?: number | string | null
-  notes?: string
+  notes?: string | null
 }
 
 export interface PaymentCreateRequest {
