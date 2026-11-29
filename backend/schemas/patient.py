@@ -32,11 +32,11 @@ class PatientCreate(PatientBase):
 class PatientUpdate(BaseModel):
     full_name: Optional[PatientName] = None
     date_of_birth: Optional[date] = None
-    gender: Optional[str] = None
-    phone: Optional[str] = None
-    address: Optional[str] = None
-    emergency_contact_name: Optional[str] = None
-    emergency_contact_phone: Optional[str] = None
+    gender: Optional[str] = Field(None, max_length=20)
+    phone: Optional[str] = Field(None, max_length=50)
+    address: Optional[str] = Field(None, max_length=500)
+    emergency_contact_name: Optional[str] = Field(None, max_length=255)
+    emergency_contact_phone: Optional[str] = Field(None, max_length=50)
     medical_history: Optional[str] = None
     dental_history: Optional[str] = None
     bite_type: Optional[BiteType] = None
