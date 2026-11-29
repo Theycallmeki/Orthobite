@@ -127,6 +127,9 @@ def update_treatment_record(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff),
 ):
+    correction_fields = {"treatment_name", "tooth_number", "date", "notes"}
+    if data.model_fields_set & correction_fields and current_user.role not in (UserRole.DOCTOR, UserRole.ORTHODONTIST):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only doctors and orthodontists can correct treatment details.")
     ip = request.client.host if request.client else None
     return record_controller.update_treatment_record(db, record_id, data, actor_id=current_user.id, ip_address=ip)
 

@@ -14,6 +14,7 @@ import { API_BASE_URL } from '@/api/api'
 import { recordsApi, type PatientLedgerSummary, type PaymentResponse, type TreatmentRecordResponse } from '@/api/record'
 import RecordPaymentDialog from '@/components/RecordPaymentDialog.vue'
 import TreatmentRecordDetails from '@/components/TreatmentRecordDetails.vue'
+import TreatmentEditDialog from '@/components/TreatmentEditDialog.vue'
 import { patientName, useClinicPatientSelection } from '@/composables/useClinicPatientSelection'
 import { useAuthStore } from '@/stores/auth'
 
@@ -37,6 +38,8 @@ const termsTarget = ref<TreatmentRecordResponse | null>(null)
 const downPaymentDraft = ref('')
 const termsSaving = ref(false)
 const termsError = ref('')
+const editTarget = ref<TreatmentRecordResponse | null>(null)
+const editStatus = ref('')
 let historyRequest = 0
 let signatureRequest = 0
 const currency = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' })
@@ -103,6 +106,18 @@ function finishPayment(payment: PaymentResponse) {
   void loadHistory()
 }
 
+function editTreatment(record: TreatmentRecordResponse) {
+  editStatus.value = ''
+  editTarget.value = record
+}
+
+function finishTreatmentEdit(record: TreatmentRecordResponse) {
+  if (editTarget.value?.id !== record.id || selectedPatient.value?.id !== record.patient_profile_id) return
+  editTarget.value = null
+  editStatus.value = 'Treatment updated.'
+  void loadHistory()
+}
+
 function editTerms(record: TreatmentRecordResponse) {
   termsTarget.value = record
   downPaymentDraft.value = record.down_payment_amount == null ? '' : Number(record.down_payment_amount).toFixed(2)
@@ -163,6 +178,8 @@ watch(selectedPatient, () => {
   loadingHistory.value = false
   historyError.value = ''
   expandedTreatmentId.value = null
+  editTarget.value = null
+  editStatus.value = ''
   paymentTarget.value = null
   paymentStatus.value = ''
   paymentError.value = ''
@@ -217,6 +234,7 @@ onBeforeUnmount(() => {
     </p>
 
     <template v-if="ledger">
+      <p v-if="editStatus" role="status" class="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{ editStatus }}</p>
       <p v-if="paymentStatus" role="status" class="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{ paymentStatus }}</p>
       <p v-if="paymentError" role="alert" class="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{{ paymentError }}</p>
       <Tabs v-model:value="activeTab" lazy scrollable>
@@ -287,7 +305,9 @@ onBeforeUnmount(() => {
                         <td class="px-3 py-2 text-right whitespace-nowrap tabular-nums text-emerald-700">{{ formatCurrency(rec.total_paid) }}</td>
                         <td class="px-3 py-2 text-right whitespace-nowrap tabular-nums">{{ formatCurrency(rec.balance) }}</td>
                         <td class="px-3 py-2">
-                          <div v-if="hasRecordDetails(rec) || canRecordPayment(rec)" class="flex flex-wrap items-center gap-1">
+                          <div v-if="authStore.isDoctor || hasRecordDetails(rec) || canRecordPayment(rec)" class="flex flex-wrap items-center gap-1">
+                            <Button v-if="authStore.isDoctor" type="button" label="Edit treatment" size="small" outlined
+                              :aria-label="`Edit treatment for ${rec.treatment_name}`" @click="editTreatment(rec)" />
                             <Button v-if="hasRecordDetails(rec)" type="button" label="Details" size="small" text
                               :aria-label="`Details for ${rec.treatment_name}`" :aria-expanded="expandedTreatmentId === rec.id"
                               @click="expandedTreatmentId = expandedTreatmentId === rec.id ? null : rec.id" />
@@ -356,8 +376,11 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
 
-                  <div v-if="canRecordPayment(rec)" class="flex flex-wrap items-center gap-2">
+                  <div v-if="authStore.isDoctor || canRecordPayment(rec)" class="flex flex-wrap items-center gap-2">
+                    <Button v-if="authStore.isDoctor" type="button" label="Edit treatment" size="small" outlined
+                      :aria-label="`Edit treatment for ${rec.treatment_name}`" @click="editTreatment(rec)" />
                     <button
+                      v-if="canRecordPayment(rec)"
                       type="button"
                       class="app-primary-action inline-flex items-center gap-2 rounded-lg px-3 py-2 font-semibold"
                       @click="openPayment(rec)"
@@ -480,6 +503,8 @@ onBeforeUnmount(() => {
       </Tabs>
     </template>
 
+    <TreatmentEditDialog v-if="editTarget && selectedPatient" :record="editTarget" :patient="patientName(selectedPatient)"
+      @close="editTarget = null" @saved="finishTreatmentEdit" />
     <RecordPaymentDialog
       v-if="paymentTarget"
       :record="paymentTarget"

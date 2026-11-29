@@ -162,6 +162,34 @@ def test_walk_in_billing_and_portal_link_keep_one_profile(clinic):
         assert len(events) == 1 and events[0].actor_id == ids["secretary"]
 
 
+def test_treatment_corrections_are_role_limited_and_audited(clinic):
+    client, session, ids, headers = clinic
+    profile_id = create_profile(client, headers["doctor"]).rsplit("/", 1)[-1]
+    created = client.post("/records/", headers=headers["doctor"], json={
+        "patient_profile_id": int(profile_id), "treatment_name": "Initial procedure", "value_of_work": "500",
+        "down_payment_amount": "100", "tooth_number": "11", "notes": "Initial note",
+    })
+    assert created.status_code == 201
+    record_id = created.json()["id"]
+    url = f"/records/{record_id}"
+    correction = {"treatment_name": "Corrected procedure", "tooth_number": None, "date": "2026-11-12", "notes": "Corrected note"}
+    for role in ("secretary", "admin", "patient"):
+        assert client.patch(url, headers=headers[role], json=correction).status_code == 403
+    assert client.patch(url, headers=headers["doctor"], json={"treatment_name": "   "}).status_code == 422
+    assert client.patch(url, headers=headers["doctor"], json=correction).status_code == 200
+    assert client.patch(url, headers=headers["ortho"], json={"notes": None}).status_code == 200
+    ledger = client.get(f"/records/profiles/{profile_id}/ledger", headers=headers["doctor"]).json()
+    record = ledger["treatments"][0]
+    assert record["id"] == record_id and record["treatment_name"] == "Corrected procedure"
+    assert record["date"] == "2026-11-12" and record["tooth_number"] is None and record["notes"] is None
+    assert float(record["value_of_work"]) == 500 and float(record["down_payment_amount"]) == 100
+    with session() as db:
+        edits = db.query(AuditLog).filter_by(resource="treatment_record", resource_id=record_id, action="UPDATE").all()
+        assert {event.actor_id for event in edits} == {ids["doctor"], ids["ortho"]}
+        assert all(event.timestamp for event in edits)
+        assert set(next(event for event in edits if event.actor_id == ids["doctor"]).extra["changed_fields"]) == set(correction)
+
+
 def test_admin_merge_preserves_both_profiles_records(clinic):
     client, session, ids, headers = clinic
     admin, doctor, secretary = (headers[role] for role in ("admin", "doctor", "secretary"))

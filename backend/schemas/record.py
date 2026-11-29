@@ -70,7 +70,7 @@ class TreatmentRecordCreate(BaseModel):
 
 
 class TreatmentRecordUpdate(BaseModel):
-    treatment_name: Optional[str] = Field(None, min_length=1, max_length=255)
+    treatment_name: Optional[str] = Field(None, min_length=1, max_length=255, pattern=r"\S")
     tooth_number: Optional[str] = Field(None, max_length=100)
     value_of_work: Optional[Decimal] = Field(None, ge=0)
     down_payment_amount: Optional[DownPaymentAmount] = None
