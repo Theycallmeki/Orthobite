@@ -118,12 +118,15 @@ export const useRecordStore = defineStore('record', () => {
     }
   }
 
-  async function fetchPatientLedger(patientId: number): Promise<PatientLedgerSummary> {
+  let ledgerRequest = 0
+
+  async function fetchPatientLedger(patientId: number, by: 'account' | 'profile' = 'profile'): Promise<PatientLedgerSummary> {
+    const request = ++ledgerRequest
     isLoading.value = true
     error.value = null
     try {
-      const response = await recordsApi.getPatientLedger(patientId)
-      currentPatientLedger.value = response.data
+      const response = by === 'profile' ? await recordsApi.getProfileLedger(patientId) : await recordsApi.getPatientLedger(patientId)
+      if (request === ledgerRequest) currentPatientLedger.value = response.data
       return response.data
     } catch (err: unknown) {
       error.value = extractError(err, 'Failed to load patient treatment ledger')
@@ -156,8 +159,8 @@ export const useRecordStore = defineStore('record', () => {
     try {
       const response = await recordsApi.createTreatmentRecord(payload)
       currentRecord.value = response.data
-      if (currentPatientLedger.value?.patient_id === payload.patient_id) {
-        await fetchPatientLedger(payload.patient_id).catch(() => {})
+      if (currentPatientLedger.value?.patient_profile_id === response.data.patient_profile_id) {
+        await fetchPatientLedger(response.data.patient_profile_id).catch(() => {})
       }
       return response.data
     } catch (err: unknown) {
@@ -177,8 +180,8 @@ export const useRecordStore = defineStore('record', () => {
     try {
       const response = await recordsApi.updateTreatmentRecord(recordId, payload)
       currentRecord.value = response.data
-      if (currentPatientLedger.value?.patient_id === response.data.patient_id) {
-        await fetchPatientLedger(response.data.patient_id)
+      if (currentPatientLedger.value?.patient_profile_id === response.data.patient_profile_id) {
+        await fetchPatientLedger(response.data.patient_profile_id)
       }
       return response.data
     } catch (err: unknown) {
@@ -195,14 +198,14 @@ export const useRecordStore = defineStore('record', () => {
     try {
       const targetPatientId =
         currentRecord.value?.id === recordId
-          ? currentRecord.value.patient_id
-          : currentPatientLedger.value?.treatments.find((t) => t.id === recordId)?.patient_id
+          ? currentRecord.value.patient_profile_id
+          : currentPatientLedger.value?.treatments.find((t) => t.id === recordId)?.patient_profile_id
 
       const response = await recordsApi.deleteTreatmentRecord(recordId)
       if (currentRecord.value?.id === recordId) {
         currentRecord.value = null
       }
-      if (targetPatientId && currentPatientLedger.value?.patient_id === targetPatientId) {
+      if (targetPatientId && currentPatientLedger.value?.patient_profile_id === targetPatientId) {
         await fetchPatientLedger(targetPatientId)
       }
       return response.data
@@ -222,8 +225,8 @@ export const useRecordStore = defineStore('record', () => {
     error.value = null
     try {
       const response = await recordsApi.createPaymentForRecord(recordId, payload)
-      if (currentPatientLedger.value?.patient_id === response.data.patient_id) {
-        await fetchPatientLedger(response.data.patient_id).catch(() => {})
+      if (currentPatientLedger.value?.patient_profile_id === response.data.patient_profile_id) {
+        await fetchPatientLedger(response.data.patient_profile_id).catch(() => {})
       }
       if (currentRecord.value?.id === recordId) {
         await getTreatmentRecord(recordId).catch(() => {})
@@ -242,8 +245,8 @@ export const useRecordStore = defineStore('record', () => {
     error.value = null
     try {
       const response = await recordsApi.createGeneralPayment(payload)
-      if (currentPatientLedger.value?.patient_id === response.data.patient_id) {
-        await fetchPatientLedger(response.data.patient_id)
+      if (currentPatientLedger.value?.patient_profile_id === response.data.patient_profile_id) {
+        await fetchPatientLedger(response.data.patient_profile_id)
       }
       return response.data
     } catch (err: unknown) {

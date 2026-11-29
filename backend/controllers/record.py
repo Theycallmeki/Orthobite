@@ -6,10 +6,14 @@ from decimal import Decimal
 from typing import Dict, Any, List, Optional
 from fastapi import HTTPException, UploadFile, status
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from config.settings import settings
 from models.audit import AuditAction
+from models.patient import Patient, TreatmentStage, BiteType
+from controllers.patient import get_patient_or_404
 from models.record import Payment, PaymentCapture, PaymentMethod, TreatmentPaymentTerms, TreatmentRecord
 from models.users import User, UserRole
 from schemas.record import (
@@ -38,15 +42,30 @@ def _quantize_money(val: Any) -> Decimal:
     return val.quantize(TWO_PLACES)
 
 
-def get_patient_user_or_404(db: Session, patient_id: int) -> User:
-    """Retrieve patient user or raise 404."""
-    user = db.query(User).filter(User.id == patient_id).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Patient user with ID {patient_id} does not exist.",
-        )
-    return user
+def resolve_record_profile(db: Session, profile_id: int | None, user_id: int | None) -> Patient:
+    if profile_id is not None:
+        profile = get_patient_or_404(db, profile_id, lock=True)
+        if user_id is not None and profile.user_id != user_id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Patient account does not match the clinical profile.")
+        return profile
+    if user_id is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Choose a patient profile.")
+    user = db.get(User, user_id)
+    if user is None or user.role != UserRole.PATIENT:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Patient account not found.")
+    profile = db.query(Patient).filter_by(user_id=user_id).first()
+    if profile is not None:
+        return get_patient_or_404(db, profile.id, lock=True)
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgres_insert
+    db.execute(insert(Patient).values(
+        user_id=user.id, full_name=user.full_name.strip() or None, phone=user.phone,
+        treatment_stage=TreatmentStage.CONSULTATION, bite_type=BiteType.NORMAL,
+    ).on_conflict_do_nothing(index_elements=[Patient.user_id]))
+    return db.query(Patient).filter_by(user_id=user_id).with_for_update().one()
+
+
+def profile_name(profile: Patient) -> str:
+    return profile.full_name or (profile.user.full_name if profile.user else f"Patient #{profile.id}")
 
 
 def compute_treatment_record_response(
@@ -70,7 +89,8 @@ def compute_treatment_record_response(
     return TreatmentRecordResponse(
         id=record.id,
         patient_id=record.patient_id,
-        patient_name=record.patient.full_name if record.patient else None,
+        patient_profile_id=record.patient_profile_id,
+        patient_name=profile_name(record.patient_profile),
         doctor_id=record.doctor_id,
         doctor_name=record.doctor.full_name if record.doctor else None,
         date=record.date,
@@ -90,26 +110,28 @@ def compute_treatment_record_response(
 
 def compute_patient_ledger_summary(
     db: Session,
-    patient_id: int,
+    profile: Patient | None,
     actor_id: Optional[int] = None,
     ip_address: Optional[str] = None,
+    account: User | None = None,
 ) -> PatientLedgerSummary:
     """
     Calculates dynamic ledger balances on the fly across all treatments and payments.
     Prevents balance drift by aggregating directly from raw financial transactions.
     """
-    patient = get_patient_user_or_404(db, patient_id)
+    profile_id = profile.id if profile else None
+    user = profile.user if profile else account
 
     treatments = (
         db.query(TreatmentRecord)
-        .filter(TreatmentRecord.patient_id == patient_id)
+        .filter(TreatmentRecord.patient_profile_id == profile_id)
         .order_by(TreatmentRecord.date.desc(), TreatmentRecord.id.desc())
         .all()
     )
 
     all_payments = (
         db.query(Payment)
-        .filter(Payment.patient_id == patient_id)
+        .filter(Payment.patient_profile_id == profile_id)
         .order_by(Payment.payment_date.desc(), Payment.id.desc())
         .all()
     )
@@ -125,10 +147,11 @@ def compute_patient_ledger_summary(
     payment_responses = [PaymentResponse.model_validate(p) for p in all_payments]
 
     summary = PatientLedgerSummary(
-        patient_id=patient.id,
-        patient_name=patient.full_name,
-        patient_email=patient.email,
-        patient_phone=patient.phone,
+        patient_id=user.id if user else None,
+        patient_profile_id=profile_id,
+        patient_name=profile_name(profile) if profile else (user.full_name if user else "Patient"),
+        patient_email=user.email if user else None,
+        patient_phone=(profile.phone if profile else None) or (user.phone if user else None),
         treatments=treatment_responses,
         all_payments=payment_responses,
         total_value_of_work=total_val,
@@ -142,7 +165,7 @@ def compute_patient_ledger_summary(
         action=AuditAction.READ,
         resource="patient_ledger",
         actor_id=actor_id,
-        resource_id=patient_id,
+        resource_id=profile_id,
         ip_address=ip_address,
     )
 
@@ -226,7 +249,7 @@ def create_treatment_record(
     _require_payment_for_consent(data)
     charge = _quantize_money(data.value_of_work)
     _validate_down_payment(data.down_payment_amount, charge)
-    get_patient_user_or_404(db, data.patient_id)
+    profile = resolve_record_profile(db, data.patient_profile_id, data.patient_id)
 
 
     if data.doctor_id is not None:
@@ -240,7 +263,7 @@ def create_treatment_record(
     record_date = data.date or date.today()
 
     record = TreatmentRecord(
-        patient_id=data.patient_id,
+        patient_profile=profile,
         doctor_id=data.doctor_id,
         date=record_date,
         treatment_name=data.treatment_name.strip(),
@@ -261,15 +284,17 @@ def create_treatment_record(
         actor_id=actor_id,
         resource_id=record.id,
         ip_address=ip_address,
-        extra={"treatment_name": record.treatment_name, "patient_id": record.patient_id},
+        extra={"treatment_name": record.treatment_name, "patient_profile_id": record.patient_profile_id},
     )
 
     return compute_treatment_record_response(record)
 
 
 def get_treatment_record_or_404(db: Session, record_id: int, *, lock: bool = False) -> TreatmentRecord:
+    if lock and db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     query = db.query(TreatmentRecord).filter(TreatmentRecord.id == record_id)
-    record = (query.with_for_update() if lock else query).first()
+    record = (query.with_for_update(of=TreatmentRecord) if lock else query).first()
     if not record:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -339,7 +364,7 @@ def delete_treatment_record(
     actor_id: Optional[int] = None,
     ip_address: Optional[str] = None,
 ) -> Dict[str, Any]:
-    record = get_treatment_record_or_404(db, record_id)
+    record = get_treatment_record_or_404(db, record_id, lock=True)
     db.delete(record)
     db.commit()
 
@@ -367,31 +392,19 @@ def create_payment(
     Links to a specific treatment record and patient.
     """
     treatment_id = record_id_param or data.treatment_record_id
-    patient_id = data.patient_id
-
-    treatment_record = None
+    if record_id_param is not None and data.treatment_record_id not in (None, record_id_param):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Treatment record does not match the payment request.")
     if treatment_id is not None:
-        treatment_record = get_treatment_record_or_404(db, treatment_id)
-        if patient_id is None:
-            patient_id = treatment_record.patient_id
-        elif patient_id != treatment_record.patient_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Patient ID {patient_id} does not match Treatment Record owner ({treatment_record.patient_id}).",
-            )
-
-    if patient_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="patient_id must be provided or inferred from treatment_record_id.",
-        )
-
-
-    get_patient_user_or_404(db, patient_id)
+        treatment_record = get_treatment_record_or_404(db, treatment_id, lock=True)
+        profile = treatment_record.patient_profile
+        if data.patient_profile_id not in (None, profile.id) or data.patient_id not in (None, profile.user_id):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Patient does not match the treatment record owner.")
+    else:
+        profile = resolve_record_profile(db, data.patient_profile_id, data.patient_id)
 
     payment = Payment(
         treatment_record_id=treatment_id,
-        patient_id=patient_id,
+        patient_profile_id=profile.id,
         amount=_quantize_money(data.amount),
         payment_date=data.payment_date or datetime.now(),
         method=data.method,
@@ -416,7 +429,7 @@ def create_payment(
 
         if data.reuse_consent_payment_id is not None:
             source = db.get(Payment, data.reuse_consent_payment_id)
-            if source is None or source.patient_id != patient_id or not source.has_consent:
+            if source is None or source.patient_profile_id != profile.id or not source.has_consent:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No saved signature was found for this patient.")
             payment.capture.image_data = source.capture.image_data
             payment.capture.media_type = source.capture.media_type
@@ -442,7 +455,7 @@ def create_payment(
         extra={
             "amount": str(payment.amount),
             "method": payment.method.value if payment.method else None,
-            "patient_id": payment.patient_id,
+            "patient_profile_id": payment.patient_profile_id,
             "has_consent": payment.has_consent,
             "reused_from_payment_id": data.reuse_consent_payment_id,
         },
@@ -455,7 +468,7 @@ def _replay_payment(previous: PaymentCapture, requested: Payment) -> PaymentResp
     payment = previous.payment
     if (
         payment.treatment_record_id != requested.treatment_record_id
-        or payment.patient_id != requested.patient_id
+        or payment.patient_profile_id != requested.patient_profile_id
         or payment.amount != requested.amount
         or payment.method != requested.method
         or payment.receipt_no != requested.receipt_no

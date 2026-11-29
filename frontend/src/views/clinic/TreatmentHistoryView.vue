@@ -76,14 +76,14 @@ function downPaymentDue(record: TreatmentRecordResponse) {
 }
 
 async function loadHistory() {
-  const id = selectedPatient.value?.user_id
+  const id = selectedPatient.value?.id
   if (!id) return
   const request = ++historyRequest
   loadingHistory.value = true
   historyError.value = ''
   try {
-    const { data } = await recordsApi.getPatientLedger(id)
-    if (request === historyRequest && data.patient_id === id) ledger.value = data
+    const { data } = await recordsApi.getProfileLedger(id)
+    if (request === historyRequest && data.patient_profile_id === id) ledger.value = data
   } catch {
     if (request === historyRequest) historyError.value = 'Could not load the treatment history.'
   } finally {
@@ -212,7 +212,6 @@ onBeforeUnmount(() => {
       <Button type="button" label="Retry" size="small" text @click="patientLoadError ? loadPatients() : loadHistory()" />
     </div>
     <p v-else-if="loadingHistory" role="status" class="app-panel p-4 text-sm text-slate-600">Loading treatment history...</p>
-    <p v-else-if="selectedPatient && !selectedPatient.user_id" class="app-panel p-4 text-sm text-slate-600">This profile is not linked to a patient account.</p>
     <p v-else-if="!selectedPatient && !loadingPatients" class="app-panel p-4 text-sm text-slate-600">
       {{ patients.length ? 'Choose a patient to view their treatment history.' : 'No patients found.' }}
     </p>

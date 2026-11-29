@@ -1,15 +1,27 @@
 from typing import Optional
-from fastapi import APIRouter, Depends, status, HTTPException
+from fastapi import APIRouter, Depends, Request, status, HTTPException
 from sqlalchemy.orm import Session
 
 import controllers.patient as patient_controller
 from config.database import get_db
-from dependencies import get_current_user, require_admin, require_staff
+from dependencies import get_current_user, require_admin, require_secretary, require_staff
 from models.patient import TreatmentStage
 from models.users import User, UserRole
-from schemas.patient import PatientCreate, PatientResponse, PatientUpdate
+from schemas.patient import PatientCreate, PatientResponse, PatientUpdate, PortalAccountCandidate, PortalAccountLookup, PortalAccountLink
 
 router = APIRouter(prefix="/patients", tags=["Patients"])
+
+
+@router.post("/portal-account/lookup", response_model=PortalAccountCandidate)
+def lookup_portal_account(data: PortalAccountLookup, db: Session = Depends(get_db), _: User = Depends(require_secretary)):
+    return patient_controller.lookup_portal_account(db, data.email)
+
+
+@router.post("/{patient_id}/portal-account", response_model=PatientResponse)
+def link_portal_account(patient_id: int, data: PortalAccountLink, request: Request,
+                        db: Session = Depends(get_db), actor: User = Depends(require_secretary)):
+    return patient_controller.link_portal_account(db, patient_id, data.user_id, actor.id,
+                                                  request.client.host if request.client else None)
 
 
 @router.post(

@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field, StringConstraints
-from typing import Annotated, Optional
+from pydantic import BaseModel, EmailStr, Field, StringConstraints
+from typing import Annotated, Literal, Optional
 from datetime import date, datetime
 from models.patient import TreatmentStage, BiteType
 from schemas.user import UserResponse
@@ -54,3 +54,20 @@ class PatientResponse(PatientBase):
     assigned_doctor: Optional[UserResponse] = None
 
     model_config = {"from_attributes": True}
+
+
+class PortalAccountLookup(BaseModel):
+    email: EmailStr
+
+
+class PortalAccountCandidate(BaseModel):
+    id: int
+    full_name: str
+    email: EmailStr
+
+    model_config = {"from_attributes": True}
+
+
+class PortalAccountLink(BaseModel):
+    user_id: int = Field(gt=0)
+    identity_verified: Literal[True]

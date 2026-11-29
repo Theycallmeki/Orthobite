@@ -11,6 +11,7 @@ DownPaymentAmount = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places
 
 
 class PaymentCreate(BaseModel):
+    patient_profile_id: Optional[int] = Field(None, gt=0)
     treatment_record_id: Optional[int] = Field(
         None, description="Optional ID of specific treatment record this payment settles"
     )
@@ -35,7 +36,8 @@ class PaymentResponse(BaseModel):
 
     id: int
     treatment_record_id: Optional[int] = None
-    patient_id: int
+    patient_id: Optional[int]
+    patient_profile_id: int
     amount: Decimal
     payment_date: py_datetime
     method: PaymentMethod
@@ -46,7 +48,8 @@ class PaymentResponse(BaseModel):
 
 
 class TreatmentRecordCreate(BaseModel):
-    patient_id: int = Field(..., description="Target patient User ID")
+    patient_id: Optional[int] = Field(None, gt=0, description="Legacy patient user ID")
+    patient_profile_id: Optional[int] = Field(None, gt=0)
     doctor_id: Optional[int] = Field(None, description="Doctor or Orthodontist User ID who performed treatment")
     date: Optional[py_date] = Field(None, description="Date of procedure; defaults to today")
     treatment_name: str = Field(..., min_length=1, max_length=255, description="Name of clinical procedure")
@@ -82,7 +85,8 @@ class TreatmentRecordResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    patient_id: int
+    patient_id: Optional[int]
+    patient_profile_id: int
     patient_name: Optional[str] = None
     doctor_id: Optional[int] = None
     doctor_name: Optional[str] = None
@@ -101,7 +105,8 @@ class TreatmentRecordResponse(BaseModel):
 
 
 class PatientLedgerSummary(BaseModel):
-    patient_id: int
+    patient_id: Optional[int]
+    patient_profile_id: Optional[int]
     patient_name: str
     patient_email: Optional[str] = None
     patient_phone: Optional[str] = None
