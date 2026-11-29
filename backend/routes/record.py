@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 import controllers.record as record_controller
 from config.database import get_db
-from dependencies import get_current_user, require_staff
+from dependencies import get_current_user, require_admin, require_staff
 from models.patient import Patient
 from models.record import Payment
 from models.users import User, UserRole
@@ -13,6 +13,7 @@ from schemas.record import (
     PatientLedgerSummary,
     PaymentCreate,
     PaymentResponse,
+    PaymentReversalRequest,
     SignatureUploadRequest,
     SignatureUploadResponse,
     ToothChartTemplateResponse,
@@ -223,6 +224,13 @@ def _get_accessible_payment(
 )
 def get_payment(payment: Payment = Depends(_get_accessible_payment)):
     return PaymentResponse.model_validate(payment)
+
+
+@router.post("/payments/{payment_id}/reversal", response_model=PaymentResponse)
+def reverse_payment(payment_id: int, data: PaymentReversalRequest, request: Request,
+                    db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
+    return record_controller.reverse_payment(db, payment_id, data.reason, current_user.id,
+                                             request.client.host if request.client else None)
 
 
 @router.get("/payments/{payment_id}/consent", summary="View the patient's signed payment consent")

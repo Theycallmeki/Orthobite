@@ -53,6 +53,7 @@ export interface PaymentResponse {
   receipt_no: string | null
   notes: string | null
   has_consent?: boolean
+  reversed_at: string | null
   created_at: string
 }
 
@@ -187,6 +188,10 @@ export const recordsApi = {
 
   getPaymentConsent(paymentId: number): Promise<AxiosResponse<Blob>> {
     return apiClient.get(`/records/payments/${paymentId}/consent`, { responseType: 'blob' })
+  },
+
+  reversePayment(paymentId: number, reason: string): Promise<AxiosResponse<PaymentResponse>> {
+    return apiClient.post(`/records/payments/${paymentId}/reversal`, { reason })
   },
 
 

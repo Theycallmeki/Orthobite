@@ -18,10 +18,12 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from config.database import Base, get_db
 from config.record_migration import migrate_record_profiles
 from config.settings import settings
+from controllers.analytics import get_revenue_report
 from controllers.auth import create_access_token
 from models.audit import AuditLog
 from models.patient import Patient
 from models.patient_file import PatientFile, PatientFileVersion
+from models.record import PaymentReversal
 from models.users import User, UserRole
 from routes.patient import router as patient_router
 from routes.patient_file import router as file_router
@@ -257,6 +259,45 @@ def test_admin_merge_preserves_both_profiles_records(clinic):
         assert event.actor_id == ids["admin"] and event.extra["source_profile_id"] == linked
 
 
+def test_payment_reversal_preserves_consent_and_reopens_balance(clinic):
+    client, session, ids, headers = clinic
+    profile_id = client.post("/patients/", headers=headers["admin"], json={"user_id": ids["patient"]}).json()["id"]
+    record_id = client.post("/records/", headers=headers["doctor"], json={
+        "patient_profile_id": profile_id, "treatment_name": "Consultation", "value_of_work": "500", "down_payment_amount": "100",
+    }).json()["id"]
+    signature = png("red")
+    payment = client.post(f"/records/{record_id}/payments", headers=headers["secretary"], json={
+        "amount": "125", "receipt_no": "R-100", "payment_request_id": str(uuid4()),
+        "consent_signature_base64": base64.b64encode(signature).decode(),
+    })
+    assert payment.status_code == 201 and payment.json()["reversed_at"] is None
+    payment_id = payment.json()["id"]
+    path = f"/records/payments/{payment_id}/reversal"
+    data = {"reason": "Entered twice"}
+    for role in ("secretary", "doctor", "patient"):
+        assert client.post(path, headers=headers[role], json=data).status_code == 403
+    assert client.post(path, headers=headers["admin"], json={"reason": "  "}).status_code == 422
+    first = client.post(path, headers=headers["admin"], json=data)
+    assert first.status_code == 200 and first.json()["reversed_at"]
+    assert client.post(path, headers=headers["admin"], json=data).json() == first.json()
+    assert client.post(path, headers=headers["admin"], json={"reason": "Another reason"}).status_code == 409
+
+    clinic_ledger = client.get(f"/records/profiles/{profile_id}/ledger", headers=headers["doctor"]).json()
+    portal_ledger = client.get(f"/records/patient/{ids['patient']}/ledger", headers=headers["patient"]).json()
+    assert clinic_ledger == portal_ledger
+    assert float(portal_ledger["balance_due"]) == 500 and float(portal_ledger["total_amount_paid"]) == 0
+    record = portal_ledger["treatments"][0]
+    assert float(record["total_paid"]) == 0 and float(record["down_payment_amount"]) == 100
+    assert record["payments"][0]["receipt_no"] == "R-100" and record["payments"][0]["reversed_at"]
+    assert client.get(f"/records/payments/{payment_id}/consent", headers=headers["patient"]).content == signature
+    assert client.delete(f"/records/{record_id}", headers=headers["admin"]).status_code == 409
+    with session() as db:
+        audit = db.query(AuditLog).filter_by(resource="payment_reversal", resource_id=payment_id).one()
+        assert audit.actor_id == ids["admin"] and audit.timestamp and audit.extra["reason"] == data["reason"]
+        report = get_revenue_report(db)
+        assert report.grand_total_collected == 0 and report.grand_outstanding == 500
+
+
 def test_legacy_record_migration_preserves_balances_and_references(clinic):
     _, session, ids, _ = clinic
     engine = session.kw["bind"]
@@ -273,7 +314,7 @@ def test_legacy_record_migration_preserves_balances_and_references(clinic):
         db.commit()
 
     with engine.begin() as connection:
-        for table in ("payment_captures", "treatment_payment_terms", "payments", "treatment_records"):
+        for table in ("payment_reversals", "payment_captures", "treatment_payment_terms", "payments", "treatment_records"):
             connection.exec_driver_sql(f"DROP TABLE {table}")
         connection.exec_driver_sql("""
             CREATE TABLE treatment_records (id INTEGER PRIMARY KEY, patient_id INTEGER NOT NULL REFERENCES users(id),
@@ -285,6 +326,7 @@ def test_legacy_record_migration_preserves_balances_and_references(clinic):
             treatment_record_id INTEGER REFERENCES treatment_records(id), payment_date TIMESTAMP, amount NUMERIC(12,2))
         """)
         connection.exec_driver_sql("CREATE INDEX ix_payments_patient_date ON payments (patient_id, payment_date)")
+        PaymentReversal.__table__.create(connection)
         connection.exec_driver_sql("""
             CREATE TABLE payment_captures (payment_id INTEGER PRIMARY KEY REFERENCES payments(id) ON DELETE CASCADE,
             media_type VARCHAR(30))

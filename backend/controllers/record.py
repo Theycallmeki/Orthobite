@@ -14,7 +14,7 @@ from config.settings import settings
 from models.audit import AuditAction
 from models.patient import Patient, TreatmentStage, BiteType
 from controllers.patient import get_patient_or_404
-from models.record import Payment, PaymentCapture, PaymentMethod, TreatmentPaymentTerms, TreatmentRecord
+from models.record import Payment, PaymentCapture, PaymentMethod, PaymentReversal, TreatmentPaymentTerms, TreatmentRecord
 from models.users import User, UserRole
 from schemas.record import (
     PatientLedgerSummary,
@@ -81,7 +81,7 @@ def compute_treatment_record_response(
         record_payments = [p for p in payments if p.treatment_record_id == record.id]
 
     val_of_work = _quantize_money(record.value_of_work)
-    paid = _quantize_money(sum((p.amount for p in record_payments), Decimal("0.00")))
+    paid = _quantize_money(sum((p.amount for p in record_payments if p.reversal is None), Decimal("0.00")))
     bal = _quantize_money(val_of_work - paid)
 
     payment_responses = [PaymentResponse.model_validate(p) for p in record_payments]
@@ -138,7 +138,7 @@ def compute_patient_ledger_summary(
 
 
     total_val = _quantize_money(sum((t.value_of_work for t in treatments), Decimal("0.00")))
-    total_paid = _quantize_money(sum((p.amount for p in all_payments), Decimal("0.00")))
+    total_paid = _quantize_money(sum((p.amount for p in all_payments if p.reversal is None), Decimal("0.00")))
     balance_due = _quantize_money(total_val - total_paid)
 
     treatment_responses = [
@@ -364,6 +364,8 @@ def delete_treatment_record(
     ip_address: Optional[str] = None,
 ) -> Dict[str, Any]:
     record = get_treatment_record_or_404(db, record_id, lock=True)
+    if any(payment.reversal is not None for payment in record.payments):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This treatment has a reversed payment and must be retained.")
     db.delete(record)
     db.commit()
 
@@ -490,6 +492,31 @@ def get_payment_or_404(db: Session, payment_id: int) -> Payment:
             detail=f"Payment with ID {payment_id} not found.",
         )
     return payment
+
+
+def reverse_payment(db: Session, payment_id: int, reason: str, actor_id: int, ip_address: str | None) -> PaymentResponse:
+    sqlite = db.get_bind().dialect.name == "sqlite"
+    if sqlite:
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    payment = get_payment_or_404(db, payment_id)
+    # Lock the treatment first, matching treatment deletion's lock order.
+    if not sqlite and payment.treatment_record_id is not None:
+        get_treatment_record_or_404(db, payment.treatment_record_id, lock=True)
+    payment = db.query(Payment).filter_by(id=payment_id).populate_existing().with_for_update(of=Payment).first()
+    if payment is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Payment not found.")
+    if payment.reversal is not None:
+        if payment.reversal.reason == reason and payment.reversal.actor_id == actor_id:
+            return PaymentResponse.model_validate(payment)
+        raise HTTPException(status.HTTP_409_CONFLICT, "This payment has already been reversed.")
+
+    payment.reversal = PaymentReversal(actor_id=actor_id, reason=reason)
+    add_audit_event(db, AuditAction.UPDATE, "payment_reversal", actor_id=actor_id, resource_id=payment.id,
+                    ip_address=ip_address, extra={"reason": reason, "amount": str(payment.amount),
+                                                   "patient_profile_id": payment.patient_profile_id})
+    db.commit()
+    db.refresh(payment)
+    return PaymentResponse.model_validate(payment)
 
 
 TOOTH_DEFINITIONS = [
