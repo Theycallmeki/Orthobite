@@ -3,11 +3,13 @@ from fastapi import APIRouter, Depends, Request, status, HTTPException
 from sqlalchemy.orm import Session
 
 import controllers.patient as patient_controller
+from controllers.patient_merge import merge_profiles, preview_merge
 from config.database import get_db
 from dependencies import get_current_user, require_admin, require_secretary, require_staff
 from models.patient import TreatmentStage
 from models.users import User, UserRole
 from schemas.patient import PatientCreate, PatientResponse, PatientUpdate, PortalAccountCandidate, PortalAccountLookup, PortalAccountLink
+from schemas.patient import ProfileMergePreview, ProfileMergeRequest
 
 router = APIRouter(prefix="/patients", tags=["Patients"])
 
@@ -22,6 +24,18 @@ def link_portal_account(patient_id: int, data: PortalAccountLink, request: Reque
                         db: Session = Depends(get_db), actor: User = Depends(require_secretary)):
     return patient_controller.link_portal_account(db, patient_id, data.user_id, actor.id,
                                                   request.client.host if request.client else None)
+
+
+@router.get("/{patient_id}/portal-account/merge", response_model=ProfileMergePreview)
+def preview_portal_profile_merge(patient_id: int, user_id: int, db: Session = Depends(get_db),
+                                 _: User = Depends(require_admin)):
+    return preview_merge(db, patient_id, user_id)
+
+
+@router.post("/{patient_id}/portal-account/merge", response_model=PatientResponse)
+def merge_portal_profiles(patient_id: int, data: ProfileMergeRequest, request: Request,
+                          db: Session = Depends(get_db), actor: User = Depends(require_admin)):
+    return merge_profiles(db, patient_id, data, actor.id, request.client.host if request.client else None)
 
 
 @router.post(

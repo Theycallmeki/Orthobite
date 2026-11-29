@@ -34,6 +34,19 @@ export interface PortalAccountCandidate {
   email: string
 }
 
+export interface ProfileMergeSide {
+  profile: PatientResponse
+  treatments: number
+  payments: number
+  documents: number
+}
+
+export interface ProfileMergePreview {
+  target: ProfileMergeSide
+  source: ProfileMergeSide
+  revision: string
+}
+
 export const patientsApi = {
   listPatients(params?: {
     skip?: number
@@ -61,6 +74,16 @@ export const patientsApi = {
 
   linkPortalAccount(profileId: number, userId: number): Promise<AxiosResponse<PatientResponse>> {
     return apiClient.post(`/patients/${profileId}/portal-account`, { user_id: userId, identity_verified: true })
+  },
+
+  previewPortalMerge(profileId: number, userId: number): Promise<AxiosResponse<ProfileMergePreview>> {
+    return apiClient.get(`/patients/${profileId}/portal-account/merge`, { params: { user_id: userId } })
+  },
+
+  mergePortalProfiles(profileId: number, userId: number, preview: ProfileMergePreview): Promise<AxiosResponse<PatientResponse>> {
+    return apiClient.post(`/patients/${profileId}/portal-account/merge`, {
+      user_id: userId, identity_verified: true, source_profile_id: preview.source.profile.id, revision: preview.revision,
+    })
   },
 }
 

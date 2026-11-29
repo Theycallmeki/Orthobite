@@ -71,3 +71,21 @@ class PortalAccountCandidate(BaseModel):
 class PortalAccountLink(BaseModel):
     user_id: int = Field(gt=0)
     identity_verified: Literal[True]
+
+
+class ProfileMergeSide(BaseModel):
+    profile: PatientResponse
+    treatments: int
+    payments: int
+    documents: int
+
+
+class ProfileMergePreview(BaseModel):
+    target: ProfileMergeSide
+    source: ProfileMergeSide
+    revision: str
+
+
+class ProfileMergeRequest(PortalAccountLink):
+    source_profile_id: int = Field(gt=0)
+    revision: str = Field(min_length=64, max_length=64)
