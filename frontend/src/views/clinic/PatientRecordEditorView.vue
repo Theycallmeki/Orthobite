@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { treatmentStages, type PatientResponse } from '@/api/patient'
 import { useRecordStore } from '@/stores/record'
 import { useDoctorStore } from '@/stores/doctor'
 import { useAuthStore } from '@/stores/auth'
 import { patientName, useClinicPatientSelection } from '@/composables/useClinicPatientSelection'
+import PatientProfileDialog from '@/components/PatientProfileDialog.vue'
 import PatientRowActions from '@/components/PatientRowActions.vue'
 import ToothMatrix from '@/components/ToothMatrix.vue'
 import {
@@ -36,7 +38,8 @@ const router = useRouter()
 const { patients, selectedPatient, selectPatient, loadingPatients, patientLoadError, loadPatients, patientLinkQuery } = useClinicPatientSelection()
 const patientSearchQuery = ref('')
 const patientStageFilter = ref('')
-const treatmentStages = ['consultation', 'scanning', 'planning', 'active_treatment', 'retention', 'completed'] as const
+const profileDialog = ref<{ patient: PatientResponse | null } | null>(null)
+const profileNotice = ref('')
 const patientViews = ['Cards', 'Table'] as const
 type PatientView = typeof patientViews[number]
 const patientSortColumns = [{ key: 'id', label: 'Patient ID' }, { key: 'name', label: 'Name' }] as const
@@ -170,6 +173,30 @@ const hiddenSelectedPatient = computed(() => {
 function clearPatientFilters() {
   patientSearchQuery.value = ''
   patientStageFilter.value = ''
+}
+
+function openProfile(patient: PatientResponse | null) {
+  profileNotice.value = ''
+  profileDialog.value = { patient }
+}
+
+function selectExistingProfile(id: number) {
+  profileDialog.value = null
+  clearPatientFilters()
+  selectPatient(id)
+}
+
+function saveProfile(patient: PatientResponse) {
+  const index = patients.value.findIndex(({ id }) => id === patient.id)
+  if (index === -1) {
+    patients.value.unshift(patient)
+    clearPatientFilters()
+  } else {
+    patients.value.splice(index, 1, patient)
+  }
+  selectPatient(patient.id)
+  profileDialog.value = null
+  profileNotice.value = index === -1 ? 'Patient profile created.' : 'Patient profile updated.'
 }
 
 const sortedPatients = computed(() => {
@@ -307,6 +334,18 @@ async function handleSaveTreatmentRecord() {
         </div>
       </div>
 
+      <div class="flex flex-wrap gap-2">
+        <button type="button" :disabled="loadingPatients || patientLoadError" @click="openProfile(null)"
+          class="app-primary-action inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">
+          <Plus class="size-3.5" aria-hidden="true" /> New patient
+        </button>
+        <button v-if="selectedPatient" type="button" @click="openProfile(selectedPatient)"
+          class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-50">
+          Edit profile<span class="sr-only"> for {{ patientName(selectedPatient) }}</span>
+        </button>
+      </div>
+      <p v-if="profileNotice" role="status" class="text-sm text-emerald-800">{{ profileNotice }}</p>
+
       <div class="flex flex-wrap items-end gap-2">
         <div class="relative w-full sm:w-64">
           <Search class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
@@ -440,6 +479,9 @@ async function handleSaveTreatmentRecord() {
         </div>
       </div>
     </div>
+
+    <PatientProfileDialog v-if="profileDialog" :patient="profileDialog.patient" :roster="patients"
+      @close="profileDialog = null" @saved="saveProfile" @select="selectExistingProfile" />
 
     <div v-if="selectedPatient && selectedLedger" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
       <div class="app-panel p-5">

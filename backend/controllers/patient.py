@@ -8,6 +8,14 @@ from models.users import User, UserRole
 from schemas.patient import PatientCreate, PatientResponse, PatientUpdate
 
 
+CLINICAL_FIELDS = {"medical_history", "dental_history", "treatment_stage"}
+
+
+def validate_clinical_fields(fields: set[str], actor: User) -> None:
+    if fields & CLINICAL_FIELDS and actor.role not in (UserRole.DOCTOR, UserRole.ORTHODONTIST):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only doctors and orthodontists can update clinical details.")
+
+
 def get_patient_or_404(db: Session, patient_id: int, *, lock: bool = False) -> Patient:
     """Fetch patient by ID or raise 404."""
     query = db.query(Patient).filter(Patient.id == patient_id)
@@ -40,6 +48,7 @@ def validate_doctor_assignment(db: Session, doctor_id: int | None, actor: User) 
 
 def create_patient(db: Session, data: PatientCreate, actor: User) -> PatientResponse:
     """Create a new patient record."""
+    validate_clinical_fields(data.model_fields_set, actor)
     full_name = data.full_name
     if data.user_id is not None:
         user = db.query(User).filter(User.id == data.user_id).first()
@@ -119,9 +128,13 @@ def list_patients(
 
 def update_patient(db: Session, patient_id: int, data: PatientUpdate, actor: User) -> PatientResponse:
     """Update patient details and clinical history."""
+    validate_clinical_fields(data.model_fields_set, actor)
     patient = get_patient_or_404(db, patient_id)
 
     update_dict = data.model_dump(exclude_unset=True)
+    for field in ("treatment_stage", "bite_type"):
+        if field in update_dict and update_dict[field] is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} cannot be empty.")
     if "assigned_doctor_id" in update_dict:
         validate_doctor_assignment(db, data.assigned_doctor_id, actor)
 
