@@ -7,6 +7,7 @@ import { useDoctorStore } from '@/stores/doctor'
 import { useAuthStore } from '@/stores/auth'
 import { patientName, useClinicPatientSelection } from '@/composables/useClinicPatientSelection'
 import PatientProfileDialog from '@/components/PatientProfileDialog.vue'
+import PatientPortalLinkDialog from '@/components/PatientPortalLinkDialog.vue'
 import PatientRowActions from '@/components/PatientRowActions.vue'
 import ToothMatrix from '@/components/ToothMatrix.vue'
 import {
@@ -40,6 +41,7 @@ const patientSearchQuery = ref('')
 const patientStageFilter = ref('')
 const profileDialog = ref<{ patient: PatientResponse | null } | null>(null)
 const profileNotice = ref('')
+const portalLinkPatient = ref<PatientResponse | null>(null)
 const patientViews = ['Cards', 'Table'] as const
 type PatientView = typeof patientViews[number]
 const patientSortColumns = [{ key: 'id', label: 'Patient ID' }, { key: 'name', label: 'Name' }] as const
@@ -148,8 +150,8 @@ watch(selectedTeethIds, (newIds) => {
 })
 
 watch(selectedPatient, (patient) => {
-  if (patient?.user_id) {
-    recordStore.fetchPatientLedger(patient.user_id).catch(() => {})
+  if (patient) {
+    recordStore.fetchPatientLedger(patient.id).catch(() => {})
   }
 })
 
@@ -199,6 +201,12 @@ function saveProfile(patient: PatientResponse) {
   profileNotice.value = index === -1 ? 'Patient profile created.' : 'Patient profile updated.'
 }
 
+function portalAccountLinked(patient: PatientResponse) {
+  saveProfile(patient)
+  portalLinkPatient.value = null
+  profileNotice.value = 'Portal account linked.'
+}
+
 const sortedPatients = computed(() => {
   const sort = patientSort.value
   if (!sort) return filteredPatients.value
@@ -212,7 +220,7 @@ const sortedPatients = computed(() => {
 
 const selectedLedger = computed(() => {
   const ledger = recordStore.currentPatientLedger
-  return ledger && ledger.patient_id === selectedPatient.value?.user_id ? ledger : null
+  return ledger && ledger.patient_profile_id === selectedPatient.value?.id ? ledger : null
 })
 
 function formatCurrency(val: number | string): string {
@@ -235,7 +243,7 @@ function resetForm() {
 }
 
 async function handleSaveTreatmentRecord() {
-  const targetPatientId = selectedPatient.value?.user_id
+  const targetPatientId = selectedPatient.value?.id
   if (isSubmitting.value || !targetPatientId || !treatmentName.value.trim() || valueOfWork.value === '') return
 
   isSubmitting.value = true
@@ -249,7 +257,7 @@ async function handleSaveTreatmentRecord() {
 
   try {
     const newRecord = await recordStore.createTreatmentRecord({
-      patient_id: targetPatientId,
+      patient_profile_id: targetPatientId,
       doctor_id: attendingDoctorId.value ? Number(attendingDoctorId.value) : undefined,
       treatment_name: treatmentName.value.trim(),
       tooth_number: toothNumberCustom.value.trim() || undefined,
@@ -302,8 +310,8 @@ async function handleSaveTreatmentRecord() {
 
         <button
           type="button"
-          @click="selectedPatient?.user_id && recordStore.fetchPatientLedger(selectedPatient.user_id)"
-          :disabled="recordStore.isLoading || !selectedPatient?.user_id"
+          @click="selectedPatient && recordStore.fetchPatientLedger(selectedPatient.id)"
+          :disabled="recordStore.isLoading || !selectedPatient"
           class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-medium text-xs transition cursor-pointer shadow-xs disabled:opacity-50"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': recordStore.isLoading }" />
@@ -342,6 +350,11 @@ async function handleSaveTreatmentRecord() {
         <button v-if="selectedPatient" type="button" @click="openProfile(selectedPatient)"
           class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-50">
           Edit profile<span class="sr-only"> for {{ patientName(selectedPatient) }}</span>
+        </button>
+        <button v-if="selectedPatient && !selectedPatient.user_id && (authStore.isSecretary || authStore.isAdmin)"
+          type="button" @click="portalLinkPatient = selectedPatient"
+          class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-50">
+          Link portal account
         </button>
       </div>
       <p v-if="profileNotice" role="status" class="text-sm text-emerald-800">{{ profileNotice }}</p>
@@ -482,6 +495,8 @@ async function handleSaveTreatmentRecord() {
 
     <PatientProfileDialog v-if="profileDialog" :patient="profileDialog.patient" :roster="patients"
       @close="profileDialog = null" @saved="saveProfile" @select="selectExistingProfile" />
+    <PatientPortalLinkDialog v-if="portalLinkPatient" :patient="portalLinkPatient"
+      @close="portalLinkPatient = null" @linked="portalAccountLinked" />
 
     <div v-if="selectedPatient && selectedLedger" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
       <div class="app-panel p-5">
@@ -660,7 +675,7 @@ async function handleSaveTreatmentRecord() {
         <button
           type="button"
           @click="handleSaveTreatmentRecord"
-          :disabled="isSubmitting || !selectedPatient?.user_id || !treatmentName.trim() || valueOfWork === ''"
+          :disabled="isSubmitting || !selectedPatient || !treatmentName.trim() || valueOfWork === ''"
           class="w-full py-4 px-6 rounded-2xl app-primary-action font-extrabold text-sm transition shadow-lg shadow-teal-600/25 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2 active:scale-98"
         >
           <Loader2 v-if="isSubmitting" class="w-4 h-4 animate-spin" />

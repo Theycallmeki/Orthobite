@@ -45,7 +45,8 @@ export interface SignatureUploadResponse {
 export interface PaymentResponse {
   id: number
   treatment_record_id: number | null
-  patient_id: number
+  patient_id: number | null
+  patient_profile_id: number
   amount: number | string
   payment_date: string
   method: PaymentMethod
@@ -57,7 +58,8 @@ export interface PaymentResponse {
 
 export interface TreatmentRecordResponse {
   id: number
-  patient_id: number
+  patient_id: number | null
+  patient_profile_id: number
   patient_name: string | null
   doctor_id: number | null
   doctor_name: string | null
@@ -76,9 +78,10 @@ export interface TreatmentRecordResponse {
 }
 
 export interface PatientLedgerSummary {
-  patient_id: number
+  patient_id: number | null
+  patient_profile_id: number | null
   patient_name: string
-  patient_email: string
+  patient_email: string | null
   patient_phone: string | null
   treatments: TreatmentRecordResponse[]
   all_payments: PaymentResponse[]
@@ -88,7 +91,7 @@ export interface PatientLedgerSummary {
 }
 
 export interface TreatmentRecordCreateRequest {
-  patient_id: number
+  patient_profile_id: number
   doctor_id?: number
   treatment_name: string
   tooth_number?: string
@@ -110,6 +113,7 @@ export interface TreatmentRecordUpdate {
 
 export interface PaymentCreateRequest {
   patient_id?: number
+  patient_profile_id?: number
   treatment_record_id?: number
   amount: number | string
   payment_date?: string
@@ -188,6 +192,10 @@ export const recordsApi = {
 
   getPatientLedger(patientId: number): Promise<AxiosResponse<PatientLedgerSummary>> {
     return apiClient.get(`/records/patient/${patientId}/ledger`)
+  },
+
+  getProfileLedger(profileId: number): Promise<AxiosResponse<PatientLedgerSummary>> {
+    return apiClient.get(`/records/profiles/${profileId}/ledger`)
   },
 }
 

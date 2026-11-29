@@ -40,12 +40,12 @@ async function loadPatientLedger() {
   const patientId = authStore.user?.id
   if (!patientId) return
   try {
-    await recordStore.fetchPatientLedger(patientId)
+    await recordStore.fetchPatientLedger(patientId, 'account')
   } catch {
   }
 }
 
-const ledger = computed(() => recordStore.currentPatientLedger)
+const ledger = computed(() => recordStore.currentPatientLedger?.patient_id === authStore.user?.id ? recordStore.currentPatientLedger : null)
 const treatments = computed<TreatmentRecordResponse[]>(() => ledger.value?.treatments || [])
 const allPayments = computed<PaymentResponse[]>(() => ledger.value?.all_payments || [])
 

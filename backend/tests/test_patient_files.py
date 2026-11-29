@@ -1,4 +1,5 @@
 import json
+import base64
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -15,13 +16,16 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from config.database import Base, get_db
+from config.record_migration import migrate_record_profiles
 from config.settings import settings
 from controllers.auth import create_access_token
 from models.audit import AuditLog
+from models.patient import Patient
 from models.patient_file import PatientFile, PatientFileVersion
 from models.users import User, UserRole
 from routes.patient import router as patient_router
 from routes.patient_file import router as file_router
+from routes.record import router as record_router
 from services.patient_files import MAX_MULTIPART_BODY_BYTES, MAX_PATIENT_FILE_SIZE_BYTES
 
 
@@ -56,6 +60,7 @@ def clinic(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(patient_router)
     app.include_router(file_router)
+    app.include_router(record_router)
 
     def test_db():
         with session() as db:
@@ -99,6 +104,108 @@ def create_profile(client, headers, assigned_doctor_id=None):
     assert response.status_code == 201, response.text
     assert response.json()["user_id"] is None
     return f"/patients/{response.json()['id']}"
+
+
+def test_walk_in_billing_and_portal_link_keep_one_profile(clinic):
+    client, session, ids, headers = clinic
+    walk_in = client.post("/patients/", headers=headers["secretary"], json={"full_name": "Walk-in Patient"})
+    assert walk_in.status_code == 201
+    profile_id = walk_in.json()["id"]
+    profile = f"/patients/{profile_id}"
+    assert client.patch(profile, headers=headers["admin"], json={"assigned_doctor_id": ids["doctor"]}).status_code == 200
+    files = f"{profile}/files"
+    scan = client.post(files, headers=headers["doctor"], data={"folder": "xrays"},
+                       files={"file": ("scan.png", png("blue"), "image/png")})
+    assert scan.status_code == 201
+    treatment = client.post("/records/", headers=headers["doctor"], json={
+        "patient_profile_id": profile_id, "treatment_name": "Walk-in consultation",
+        "value_of_work": "500.00", "down_payment_amount": "100.00",
+    })
+    assert treatment.status_code == 201
+    assert treatment.json()["patient_id"] is None
+    treatment_id = treatment.json()["id"]
+    payment_data = {"amount": "125.00", "patient_profile_id": profile_id, "payment_request_id": str(uuid4()),
+                    "consent_signature_base64": base64.b64encode(png("red")).decode()}
+    pay_url = f"/records/{treatment_id}/payments"
+    payment = client.post(pay_url, headers=headers["secretary"], json=payment_data)
+    assert payment.status_code == 201, payment.text
+    payment_id = payment.json()["id"]
+    ledger = f"/records/profiles/{profile_id}/ledger"
+    assert client.get(ledger, headers=headers["patient"]).status_code == 403
+    before = client.get(ledger, headers=headers["doctor"]).json()
+    assert float(before["balance_due"]) == 375
+
+    lookup = client.post("/patients/portal-account/lookup", headers=headers["secretary"], json={"email": "patient@example.com"})
+    assert lookup.status_code == 200 and lookup.json()["id"] == ids["patient"]
+    link = {"user_id": ids["patient"], "identity_verified": True}
+    assert client.post(f"{profile}/portal-account", headers=headers["doctor"], json=link).status_code == 403
+    assert client.post(f"{profile}/portal-account", headers=headers["secretary"], json={**link, "identity_verified": False}).status_code == 422
+    for _ in range(2):
+        response = client.post(f"{profile}/portal-account", headers=headers["secretary"], json=link)
+        assert response.status_code == 200 and response.json()["id"] == profile_id
+    duplicate = create_profile(client, headers["secretary"])
+    assert client.post(f"{duplicate}/portal-account", headers=headers["secretary"], json=link).status_code == 409
+    assert client.get(duplicate, headers=headers["admin"]).json()["user_id"] is None
+
+    portal_ledger = client.get(f"/records/patient/{ids['patient']}/ledger", headers=headers["patient"])
+    assert portal_ledger.status_code == 200
+    after = portal_ledger.json()
+    assert after["patient_profile_id"] == profile_id
+    assert after["balance_due"] == before["balance_due"]
+    assert after["treatments"][0]["id"] == treatment_id
+    assert after["all_payments"][0]["id"] == payment_id
+    assert client.get(f"/records/payments/{payment_id}/consent", headers=headers["patient"]).content == png("red")
+    assert client.post(pay_url, headers=headers["secretary"], json=payment_data).json()["id"] == payment_id
+    assert client.get(files, headers=headers["doctor"]).json()[0]["id"] == scan.json()["id"]
+    with session() as db:
+        events = db.query(AuditLog).filter_by(resource="patient_portal_link", resource_id=profile_id).all()
+        assert len(events) == 1 and events[0].actor_id == ids["secretary"]
+
+
+def test_legacy_record_migration_preserves_balances_and_references(clinic):
+    _, session, ids, _ = clinic
+    engine = session.kw["bind"]
+    with session() as db:
+        other = User(username="legacy", email="legacy@example.com", full_name="Legacy Patient",
+                     hashed_password="unused", role=UserRole.PATIENT)
+        db.add(other)
+        db.flush()
+        other_id = other.id
+        profile = Patient(user_id=ids["patient"], full_name="Existing Profile")
+        db.add(profile)
+        db.flush()
+        profile_id = profile.id
+        db.commit()
+
+    with engine.begin() as connection:
+        for table in ("payment_captures", "treatment_payment_terms", "payments", "treatment_records"):
+            connection.exec_driver_sql(f"DROP TABLE {table}")
+        connection.exec_driver_sql("""
+            CREATE TABLE treatment_records (id INTEGER PRIMARY KEY, patient_id INTEGER NOT NULL REFERENCES users(id),
+            date DATE, value_of_work NUMERIC(12,2), signature_url VARCHAR(500))
+        """)
+        connection.exec_driver_sql("CREATE INDEX ix_treatment_records_patient_date ON treatment_records (patient_id, date)")
+        connection.exec_driver_sql("""
+            CREATE TABLE payments (id INTEGER PRIMARY KEY, patient_id INTEGER NOT NULL REFERENCES users(id),
+            treatment_record_id INTEGER REFERENCES treatment_records(id), payment_date TIMESTAMP, amount NUMERIC(12,2))
+        """)
+        connection.exec_driver_sql("CREATE INDEX ix_payments_patient_date ON payments (patient_id, payment_date)")
+        connection.exec_driver_sql("""
+            CREATE TABLE payment_captures (payment_id INTEGER PRIMARY KEY REFERENCES payments(id) ON DELETE CASCADE,
+            media_type VARCHAR(30))
+        """)
+        connection.exec_driver_sql(f"INSERT INTO treatment_records VALUES (71, {ids['patient']}, '2026-01-01', 500, '/legacy.png')")
+        connection.exec_driver_sql(f"INSERT INTO payments VALUES (81, {ids['patient']}, 71, '2026-01-01', 125)")
+        connection.exec_driver_sql(f"INSERT INTO payments VALUES (82, {other_id}, NULL, '2026-01-01', 75)")
+        connection.exec_driver_sql("INSERT INTO payment_captures VALUES (81, 'image/png')")
+
+    migrate_record_profiles(engine)
+    migrate_record_profiles(engine)
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql("SELECT id, patient_profile_id, signature_url FROM treatment_records").one() == (71, profile_id, "/legacy.png")
+        assert connection.exec_driver_sql("SELECT value_of_work - (SELECT SUM(amount) FROM payments WHERE treatment_record_id = 71) FROM treatment_records").scalar() == 375
+        assert connection.exec_driver_sql("SELECT payment_id, media_type FROM payment_captures").one() == (81, "image/png")
+        assert connection.exec_driver_sql("SELECT patients.full_name FROM payments JOIN patients ON patients.id = payments.patient_profile_id WHERE payments.id = 82").scalar() == "Legacy Patient"
 
 
 def test_file_lifecycle_and_retention(clinic):

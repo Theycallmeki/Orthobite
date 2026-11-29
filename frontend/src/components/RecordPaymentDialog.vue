@@ -44,7 +44,7 @@ async function submit() {
   error.value = ''
   try {
     const payment = await recordStore.addPaymentForRecord(props.record.id, {
-      patient_id: props.record.patient_id,
+      patient_profile_id: props.record.patient_profile_id,
       amount: amount.value,
       method: method.value,
       receipt_no: receipt.value.trim() || undefined,

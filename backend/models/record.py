@@ -32,7 +32,7 @@ class TreatmentRecord(Base):
     __tablename__ = "treatment_records"
 
     id = Column(Integer, primary_key=True, index=True)
-    patient_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    patient_profile_id = Column(Integer, ForeignKey("patients.id", ondelete="RESTRICT"), nullable=False)
     doctor_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     date = Column(Date, nullable=False, default=func.current_date(), index=True)
     treatment_name = Column(String(255), nullable=False, index=True)
@@ -44,7 +44,12 @@ class TreatmentRecord(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
-    patient = relationship("User", foreign_keys=[patient_id], backref="treatment_records")
+    patient_profile = relationship("Patient", lazy="joined")
+
+    @property
+    def patient_id(self) -> int | None:
+        return self.patient_profile.user_id
+
     doctor = relationship("User", foreign_keys=[doctor_id], backref="doctor_treatments")
     payments = relationship(
         "Payment",
@@ -57,7 +62,7 @@ class TreatmentRecord(Base):
     )
 
     __table_args__ = (
-        Index("ix_treatment_records_patient_date", "patient_id", "date"),
+        Index("ix_treatment_records_profile_date", "patient_profile_id", "date"),
     )
 
 
@@ -77,7 +82,7 @@ class Payment(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     treatment_record_id = Column(Integer, ForeignKey("treatment_records.id"), nullable=True, index=True)
-    patient_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    patient_profile_id = Column(Integer, ForeignKey("patients.id", ondelete="RESTRICT"), nullable=False)
     amount = Column(Numeric(12, 2), default=0.00, nullable=False)
     payment_date = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
     method = Column(Enum(PaymentMethod), default=PaymentMethod.CASH, nullable=False)
@@ -87,7 +92,12 @@ class Payment(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     treatment_record = relationship("TreatmentRecord", back_populates="payments")
-    patient = relationship("User", foreign_keys=[patient_id], backref="patient_payments")
+    patient_profile = relationship("Patient", lazy="joined")
+
+    @property
+    def patient_id(self) -> int | None:
+        return self.patient_profile.user_id
+
     capture = relationship(
         "PaymentCapture", back_populates="payment", uselist=False, lazy="selectin",
         cascade="all, delete-orphan",
@@ -98,7 +108,7 @@ class Payment(Base):
         return self.capture is not None and self.capture.media_type is not None
 
     __table_args__ = (
-        Index("ix_payments_patient_date", "patient_id", "payment_date"),
+        Index("ix_payments_profile_date", "patient_profile_id", "payment_date"),
     )
 
 

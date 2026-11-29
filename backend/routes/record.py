@@ -1,5 +1,6 @@
 from typing import Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from controllers.patient import get_patient_or_404
 from sqlalchemy.orm import Session
 
 import controllers.record as record_controller
@@ -243,29 +244,35 @@ def get_patient_ledger(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    resolved_patient_id = patient_id
-    patient_user = db.query(User).filter(User.id == patient_id).first()
-    if not patient_user:
-        patient_profile = db.query(Patient).filter(Patient.id == patient_id).first()
-        if patient_profile and patient_profile.user_id:
-            resolved_patient_id = patient_profile.user_id
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Patient with ID {patient_id} does not exist.",
-            )
-
+    account = db.get(User, patient_id)
+    profile = db.query(Patient).filter_by(user_id=patient_id).first() if account else db.get(Patient, patient_id)
+    if not account and not profile:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Patient not found.")
     is_staff = current_user.role in (
         UserRole.ADMIN,
         UserRole.DOCTOR,
         UserRole.ORTHODONTIST,
         UserRole.SECRETARY,
     )
-    if not is_staff and resolved_patient_id != current_user.id:
+    owner_id = account.id if account else profile.user_id
+    if not is_staff and owner_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to view this patient's financial ledger.",
         )
 
     ip = request.client.host if request.client else None
-    return record_controller.compute_patient_ledger_summary(db, resolved_patient_id, actor_id=current_user.id, ip_address=ip)
+    return record_controller.compute_patient_ledger_summary(db, profile, actor_id=current_user.id, ip_address=ip, account=account)
+
+
+@router.get("/profiles/{profile_id}/ledger", response_model=PatientLedgerSummary)
+def get_profile_ledger(
+    profile_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff),
+):
+    return record_controller.compute_patient_ledger_summary(
+        db, get_patient_or_404(db, profile_id), actor_id=current_user.id,
+        ip_address=request.client.host if request.client else None,
+    )

@@ -28,6 +28,12 @@ export interface PatientResponse extends PatientProfileDetails {
   assigned_doctor?: UserResponse | null
 }
 
+export interface PortalAccountCandidate {
+  id: number
+  full_name: string
+  email: string
+}
+
 export const patientsApi = {
   listPatients(params?: {
     skip?: number
@@ -47,6 +53,14 @@ export const patientsApi = {
 
   updatePatient(id: number, details: PatientProfileDetails): Promise<AxiosResponse<PatientResponse>> {
     return apiClient.patch(`/patients/${id}`, details)
+  },
+
+  lookupPortalAccount(email: string): Promise<AxiosResponse<PortalAccountCandidate>> {
+    return apiClient.post('/patients/portal-account/lookup', { email })
+  },
+
+  linkPortalAccount(profileId: number, userId: number): Promise<AxiosResponse<PatientResponse>> {
+    return apiClient.post(`/patients/${profileId}/portal-account`, { user_id: userId, identity_verified: true })
   },
 }
 

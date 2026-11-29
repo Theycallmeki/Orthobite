@@ -10,6 +10,7 @@ from slowapi.util import get_remote_address
 
 from config.settings import settings
 from config.database import Base, engine, migrate_patient_profile_names
+from config.record_migration import migrate_record_profiles
 import models.users                                         
 import models.patient                                          
 import models.doctor                                            
@@ -66,6 +67,7 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 Base.metadata.create_all(bind=engine)
 migrate_patient_profile_names(engine)
+migrate_record_profiles(engine)
 logger.info("Database tables initialized successfully.")
 
 
