@@ -293,7 +293,7 @@ def create_treatment_record(
 def get_treatment_record_or_404(db: Session, record_id: int, *, lock: bool = False) -> TreatmentRecord:
     if lock and db.get_bind().dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
-    query = db.query(TreatmentRecord).filter(TreatmentRecord.id == record_id)
+    query = db.query(TreatmentRecord).filter(TreatmentRecord.id == record_id).populate_existing()
     record = (query.with_for_update(of=TreatmentRecord) if lock else query).first()
     if not record:
         raise HTTPException(
@@ -395,8 +395,11 @@ def create_payment(
     if record_id_param is not None and data.treatment_record_id not in (None, record_id_param):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Treatment record does not match the payment request.")
     if treatment_id is not None:
-        treatment_record = get_treatment_record_or_404(db, treatment_id, lock=True)
-        profile = treatment_record.patient_profile
+        treatment_record = get_treatment_record_or_404(db, treatment_id)
+        profile = get_patient_or_404(db, treatment_record.patient_profile_id, lock=True)
+        treatment_record = get_treatment_record_or_404(db, treatment_id, lock=db.get_bind().dialect.name != "sqlite")
+        if treatment_record.patient_profile_id != profile.id:
+            raise HTTPException(status.HTTP_409_CONFLICT, "The treatment profile changed. Reload the ledger and try again.")
         if data.patient_profile_id not in (None, profile.id) or data.patient_id not in (None, profile.user_id):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Patient does not match the treatment record owner.")
     else:

@@ -134,7 +134,7 @@ def list_patients(
 def update_patient(db: Session, patient_id: int, data: PatientUpdate, actor: User) -> PatientResponse:
     """Update patient details and clinical history."""
     validate_clinical_fields(data.model_fields_set, actor)
-    patient = get_patient_or_404(db, patient_id)
+    patient = get_patient_or_404(db, patient_id, lock=True)
 
     update_dict = data.model_dump(exclude_unset=True)
     for field in ("treatment_stage", "bite_type"):

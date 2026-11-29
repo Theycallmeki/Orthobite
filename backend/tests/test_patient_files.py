@@ -162,6 +162,73 @@ def test_walk_in_billing_and_portal_link_keep_one_profile(clinic):
         assert len(events) == 1 and events[0].actor_id == ids["secretary"]
 
 
+def test_admin_merge_preserves_both_profiles_records(clinic):
+    client, session, ids, headers = clinic
+    admin, doctor, secretary = (headers[role] for role in ("admin", "doctor", "secretary"))
+    walk_in = client.post("/patients/", headers=admin, json={
+        "full_name": "Walk-in patient", "assigned_doctor_id": ids["doctor"],
+    }).json()["id"]
+    linked = client.post("/patients/", headers=admin, json={
+        "user_id": ids["patient"], "phone": "09171234567",
+    }).json()["id"]
+    records = []
+    payments = []
+    files = []
+    for profile_id in (walk_in, linked):
+        clinical = client.patch(f"/patients/{profile_id}", headers=doctor, json={"medical_history": f"History {profile_id}"})
+        assert clinical.status_code == 200
+        treatment = client.post("/records/", headers=doctor, json={
+            "patient_profile_id": profile_id, "treatment_name": f"Treatment {profile_id}",
+            "value_of_work": "500", "down_payment_amount": "100",
+        })
+        assert treatment.status_code == 201
+        record_id = treatment.json()["id"]
+        records.append(record_id)
+        payment = client.post(f"/records/{record_id}/payments", headers=secretary, json={
+            "amount": "125", "payment_request_id": str(uuid4()),
+            "consent_signature_base64": base64.b64encode(png("red")).decode(),
+        })
+        assert payment.status_code == 201
+        payments.append(payment.json()["id"])
+        file = client.post(f"/patients/{profile_id}/files", headers=admin, data={"folder": "other"},
+                           files={"file": ("scan.png", png("blue"), "image/png")})
+        assert file.status_code == 201
+        files.append(file.json()["id"])
+
+    url = f"/patients/{walk_in}/portal-account/merge"
+    params = {"user_id": ids["patient"]}
+    assert client.get(url, params=params, headers=secretary).status_code == 403
+    preview = client.get(url, params=params, headers=admin).json()
+    assert preview["target"]["profile"]["id"] == walk_in
+    assert preview["source"]["profile"]["id"] == linked
+    assert preview["source"]["documents"] == 1
+    payload = {**params, "source_profile_id": linked, "revision": preview["revision"], "identity_verified": True}
+    assert client.post(url, headers=secretary, json=payload).status_code == 403
+    assert client.post(url, headers=admin, json={**payload, "identity_verified": False}).status_code == 422
+    assert client.patch(f"/patients/{linked}", headers=secretary, json={"phone": "09171234568"}).status_code == 200
+    assert client.post(url, headers=admin, json=payload).status_code == 409
+    assert client.get(f"/patients/{linked}", headers=admin).status_code == 200
+
+    payload["revision"] = client.get(url, params=params, headers=admin).json()["revision"]
+    merged = client.post(url, headers=admin, json=payload)
+    assert merged.status_code == 200, merged.text
+    profile = merged.json()
+    assert (profile["id"], profile["user_id"], profile["assigned_doctor_id"]) == (walk_in, ids["patient"], ids["doctor"])
+    assert profile["full_name"] == "Walk-in patient" and profile["phone"] == "09171234568"
+    assert f"History {linked}" in profile["medical_history"] and f"History {walk_in}" in profile["medical_history"]
+    assert client.get(f"/patients/{linked}", headers=admin).status_code == 404
+    ledger = client.get(f"/records/patient/{ids['patient']}/ledger", headers=headers["patient"]).json()
+    assert float(ledger["balance_due"]) == 750
+    assert {entry["id"] for entry in ledger["treatments"]} == set(records)
+    assert all(float(entry["down_payment_amount"]) == 100 for entry in ledger["treatments"])
+    assert {entry["id"] for entry in ledger["all_payments"]} == set(payments)
+    assert client.get(f"/records/payments/{payments[1]}/consent", headers=headers["patient"]).content == png("red")
+    assert {file["id"] for file in client.get(f"/patients/{walk_in}/files", headers=doctor).json()} == set(files)
+    with session() as db:
+        event = db.query(AuditLog).filter_by(resource="patient_profile_merge", resource_id=walk_in).one()
+        assert event.actor_id == ids["admin"] and event.extra["source_profile_id"] == linked
+
+
 def test_legacy_record_migration_preserves_balances_and_references(clinic):
     _, session, ids, _ = clinic
     engine = session.kw["bind"]

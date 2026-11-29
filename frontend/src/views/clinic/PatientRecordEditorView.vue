@@ -207,6 +207,13 @@ function portalAccountLinked(patient: PatientResponse) {
   profileNotice.value = 'Portal account linked.'
 }
 
+function portalProfilesMerged(patient: PatientResponse, sourceId: number) {
+  patients.value = patients.value.filter(({ id }) => id !== sourceId)
+  clearPatientFilters()
+  portalAccountLinked(patient)
+  profileNotice.value = 'Patient profiles merged and portal account linked.'
+}
+
 const sortedPatients = computed(() => {
   const sort = patientSort.value
   if (!sort) return filteredPatients.value
@@ -496,7 +503,7 @@ async function handleSaveTreatmentRecord() {
     <PatientProfileDialog v-if="profileDialog" :patient="profileDialog.patient" :roster="patients"
       @close="profileDialog = null" @saved="saveProfile" @select="selectExistingProfile" />
     <PatientPortalLinkDialog v-if="portalLinkPatient" :patient="portalLinkPatient"
-      @close="portalLinkPatient = null" @linked="portalAccountLinked" />
+      @close="portalLinkPatient = null" @linked="portalAccountLinked" @merged="portalProfilesMerged" />
 
     <div v-if="selectedPatient && selectedLedger" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
       <div class="app-panel p-5">
