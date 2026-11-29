@@ -29,6 +29,7 @@ class Patient(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), unique=True, nullable=True, index=True)
+    full_name = Column(String(255), nullable=True)
     date_of_birth = Column(Date, nullable=True)
     gender = Column(String(20), nullable=True)
     phone = Column(String(50), nullable=True)

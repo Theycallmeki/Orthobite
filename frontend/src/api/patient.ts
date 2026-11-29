@@ -5,6 +5,7 @@ import type { UserResponse } from './auth'
 export interface PatientResponse {
   id: number
   user_id?: number
+  full_name?: string | null
   date_of_birth?: string | null
   gender?: string | null
   phone?: string | null

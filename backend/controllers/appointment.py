@@ -248,6 +248,7 @@ def book_appointment(
     if not patient_record:
         patient_record = Patient(
             user_id=patient_id,
+            full_name=patient_user.full_name.strip() or None,
             phone=patient_user.phone,
         )
         db.add(patient_record)

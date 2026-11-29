@@ -40,6 +40,7 @@ def validate_doctor_assignment(db: Session, doctor_id: int | None, actor: User) 
 
 def create_patient(db: Session, data: PatientCreate, actor: User) -> PatientResponse:
     """Create a new patient record."""
+    full_name = data.full_name
     if data.user_id is not None:
         user = db.query(User).filter(User.id == data.user_id).first()
         if not user:
@@ -54,12 +55,15 @@ def create_patient(db: Session, data: PatientCreate, actor: User) -> PatientResp
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="A clinical profile already exists for this user.",
             )
+        if full_name is None:
+            full_name = user.full_name.strip() or None
 
     if data.assigned_doctor_id is not None:
         validate_doctor_assignment(db, data.assigned_doctor_id, actor)
 
     patient = Patient(
         user_id=data.user_id,
+        full_name=full_name,
         date_of_birth=data.date_of_birth,
         gender=data.gender,
         phone=data.phone,

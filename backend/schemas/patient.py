@@ -1,11 +1,15 @@
-from pydantic import BaseModel, Field
-from typing import Optional
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Annotated, Optional
 from datetime import date, datetime
 from models.patient import TreatmentStage, BiteType
 from schemas.user import UserResponse
 
 
+PatientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+
+
 class PatientBase(BaseModel):
+    full_name: Optional[str] = None
     date_of_birth: Optional[date] = None
     gender: Optional[str] = Field(None, max_length=20)
     phone: Optional[str] = Field(None, max_length=50)
@@ -21,10 +25,12 @@ class PatientBase(BaseModel):
 
 
 class PatientCreate(PatientBase):
+    full_name: Optional[PatientName] = None
     user_id: Optional[int] = None
 
 
 class PatientUpdate(BaseModel):
+    full_name: Optional[PatientName] = None
     date_of_birth: Optional[date] = None
     gender: Optional[str] = None
     phone: Optional[str] = None

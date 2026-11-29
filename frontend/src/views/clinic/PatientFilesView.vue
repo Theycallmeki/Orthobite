@@ -4,9 +4,8 @@ import { isAxiosError } from 'axios'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import { Download, Eye, FileImage, FileText, Upload } from 'lucide-vue-next'
-import type { PatientResponse } from '@/api/patient'
 import { patientFilesApi, type PatientFile, type PatientFileUpdate } from '@/api/patientFile'
-import { useClinicPatientSelection } from '@/composables/useClinicPatientSelection'
+import { patientName, useClinicPatientSelection } from '@/composables/useClinicPatientSelection'
 import { useAuthStore } from '@/stores/auth'
 
 const PDF_MEDIA_TYPE = 'application/pdf'
@@ -80,10 +79,6 @@ const actionLabel = computed(() => {
 let scope = new AbortController()
 let listRequest: AbortController | undefined
 let previewRequest: AbortController | undefined
-
-function patientLabel(patient: PatientResponse) {
-  return patient.user?.full_name || `Patient #${patient.id}`
-}
 
 function formatSize(bytes: number) {
   if (bytes >= 1024 * 1024) return `${SIZE_FORMAT.format(bytes / (1024 * 1024))} MiB`
@@ -300,7 +295,7 @@ onBeforeUnmount(clearScope)
           @change="selectPatient(Number(($event.target as HTMLSelectElement).value))"
         >
           <option value="" disabled>{{ loadingPatients ? 'Loading patients…' : 'Choose a patient' }}</option>
-          <option v-for="patient in patients" :key="patient.id" :value="patient.id">{{ patientLabel(patient) }}</option>
+          <option v-for="patient in patients" :key="patient.id" :value="patient.id">{{ patientName(patient) }}</option>
         </select>
       </div>
     </section>
@@ -385,7 +380,7 @@ onBeforeUnmount(clearScope)
             <h2 :id="pdfTitleId" :title="currentFile?.display_name" class="truncate text-sm font-semibold text-slate-900">
               {{ currentFile?.display_name ?? 'PDF preview' }}
             </h2>
-            <p v-if="selectedPatient" class="truncate text-xs text-slate-600">{{ patientLabel(selectedPatient) }}</p>
+            <p v-if="selectedPatient" class="truncate text-xs text-slate-600">{{ patientName(selectedPatient) }}</p>
           </div>
           <div v-if="preview?.isPdf" class="flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-teal-700 sm:text-sm">
             <a :href="preview.url" target="_blank" rel="noopener noreferrer" class="underline">Open PDF in new tab</a>
@@ -395,7 +390,7 @@ onBeforeUnmount(clearScope)
       </template>
       <div v-if="action && selectedPatient" :class="isExpandedPreview ? 'flex min-h-0 flex-1 flex-col' : 'space-y-4'">
         <div v-if="!isPdfPreview" class="shrink-0 text-sm text-slate-600">
-          <p>{{ patientLabel(selectedPatient) }}</p>
+          <p>{{ patientName(selectedPatient) }}</p>
           <p v-if="currentFile" class="mt-1 font-semibold wrap-anywhere text-slate-900">{{ currentFile.display_name }}</p>
         </div>
         <template v-if="action.kind === 'preview'">
@@ -429,7 +424,7 @@ onBeforeUnmount(clearScope)
             </div>
           </fieldset>
           <p v-if="actionError" role="alert" class="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{{ actionError }}</p>
-          <p v-if="saving" role="status" class="text-sm text-slate-600">Saving for {{ patientLabel(selectedPatient) }}…</p>
+          <p v-if="saving" role="status" class="text-sm text-slate-600">Saving for {{ patientName(selectedPatient) }}…</p>
           <div class="flex flex-wrap justify-end gap-2">
             <Button type="button" :label="saving ? 'Close' : 'Cancel'" severity="secondary" outlined @click="closeAction" />
             <Button type="submit" :label="action.kind === 'edit' ? 'Save changes' : actionLabel"

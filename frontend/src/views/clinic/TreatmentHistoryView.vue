@@ -14,7 +14,7 @@ import { API_BASE_URL } from '@/api/api'
 import { recordsApi, type PatientLedgerSummary, type PaymentResponse, type TreatmentRecordResponse } from '@/api/record'
 import RecordPaymentDialog from '@/components/RecordPaymentDialog.vue'
 import TreatmentRecordDetails from '@/components/TreatmentRecordDetails.vue'
-import { useClinicPatientSelection } from '@/composables/useClinicPatientSelection'
+import { patientName, useClinicPatientSelection } from '@/composables/useClinicPatientSelection'
 import { useAuthStore } from '@/stores/auth'
 
 const authStore = useAuthStore()
@@ -181,7 +181,7 @@ onBeforeUnmount(() => {
     <section class="app-panel app-page-heading">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <h1 class="text-2xl font-bold tracking-tight text-slate-900">
-          Treatment History<span v-if="selectedPatient?.user?.full_name"> for {{ selectedPatient.user.full_name }}</span>
+          Treatment History<span v-if="selectedPatient"> for {{ patientName(selectedPatient) }}</span>
         </h1>
         <RouterLink
           :to="{ name: 'clinic-records', query: patientLinkQuery }"
@@ -201,7 +201,7 @@ onBeforeUnmount(() => {
         >
           <option value="" disabled>{{ loadingPatients ? 'Loading patients...' : 'Choose a patient' }}</option>
           <option v-for="patient in patients" :key="patient.id" :value="patient.id">
-            {{ patient.user?.full_name || 'Patient #' + patient.id }} &middot; #{{ patient.id }}
+            {{ patientName(patient) }} &middot; #{{ patient.id }}
           </option>
         </select>
       </div>
