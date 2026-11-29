@@ -9,7 +9,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 from config.settings import settings
-from config.database import Base, engine
+from config.database import Base, engine, migrate_patient_profile_names
 import models.users                                         
 import models.patient                                          
 import models.doctor                                            
@@ -64,11 +64,9 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
-try:
-    Base.metadata.create_all(bind=engine)
-    logger.info("Database tables initialized successfully.")
-except Exception as e:
-    logger.warning(f"Database initialization warning: {e}")
+Base.metadata.create_all(bind=engine)
+migrate_patient_profile_names(engine)
+logger.info("Database tables initialized successfully.")
 
 
 setup_middleware(app)

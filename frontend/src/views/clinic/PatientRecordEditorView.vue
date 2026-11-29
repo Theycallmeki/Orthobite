@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { PatientResponse } from '@/api/patient'
 import { useRecordStore } from '@/stores/record'
 import { useDoctorStore } from '@/stores/doctor'
 import { useAuthStore } from '@/stores/auth'
-import { useClinicPatientSelection } from '@/composables/useClinicPatientSelection'
+import { patientName, useClinicPatientSelection } from '@/composables/useClinicPatientSelection'
 import PatientRowActions from '@/components/PatientRowActions.vue'
 import ToothMatrix from '@/components/ToothMatrix.vue'
 import {
@@ -95,10 +94,6 @@ function togglePatientSort(column: PatientSortColumn) {
     direction: current?.column === column && current.direction === 'ascending' ? 'descending' : 'ascending',
   }
   savePatientPreferences()
-}
-
-function patientName(patient: PatientResponse) {
-  return patient.user?.full_name?.trim() || `Patient #${patient.id}`
 }
 
 function formatTreatmentStage(stage: string | undefined) {
@@ -432,7 +427,7 @@ async function handleSaveTreatmentRecord() {
           ]"
         >
           <div class="w-9 h-9 rounded-full bg-teal-100 text-teal-800 flex items-center justify-center font-bold text-xs shrink-0">
-            {{ pat.user?.full_name?.charAt(0) || 'P' }}
+            {{ patientName(pat).charAt(0) }}
           </div>
           <div class="min-w-0 flex-1">
             <p class="text-xs font-bold text-slate-900 truncate">
@@ -446,13 +441,13 @@ async function handleSaveTreatmentRecord() {
       </div>
     </div>
 
-    <div v-if="selectedLedger" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div v-if="selectedPatient && selectedLedger" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
       <div class="app-panel p-5">
         <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Total Billed Procedures</span>
         <span class="text-2xl font-black text-slate-900 mt-1 block">
           {{ formatCurrency(recordStore.totalValueOfWork) }}
         </span>
-        <p class="text-[11px] text-slate-400 mt-0.5">Historical work for {{ selectedLedger.patient_name }}</p>
+        <p class="text-[11px] text-slate-400 mt-0.5">Historical work for {{ patientName(selectedPatient) }}</p>
       </div>
 
       <div class="bg-white rounded-3xl border border-emerald-200 p-5 shadow-xs bg-emerald-50/20">

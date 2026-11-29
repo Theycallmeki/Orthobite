@@ -2,6 +2,10 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { patientsApi, type PatientResponse } from '@/api/patient'
 
+export function patientName(patient: PatientResponse) {
+  return patient.full_name?.trim() || patient.user?.full_name?.trim() || `Patient #${patient.id}`
+}
+
 export function useClinicPatientSelection(doctorId?: number) {
   const route = useRoute()
   const router = useRouter()
