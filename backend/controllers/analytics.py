@@ -95,6 +95,7 @@ def get_revenue_report(db: Session, months: int = 12) -> RevenueReportResponse:
             pay_month,
             func.sum(Payment.amount).label("collected"),
         )
+        .filter(~Payment.reversal.has())
         .group_by(pay_month)
         .all()
     )

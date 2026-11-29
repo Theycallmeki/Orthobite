@@ -332,6 +332,7 @@ function handlePrint() {
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700">
                       {{ p.method }}
                     </span>
+                    <span v-if="p.reversed_at" class="mt-1 block font-semibold text-slate-700">Reversed</span>
                   </td>
                   <td class="py-2 px-3 text-right font-bold text-emerald-700">{{ formatCurrency(p.amount) }}</td>
                 </tr>
@@ -375,6 +376,7 @@ function handlePrint() {
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-teal-800 border border-teal-200">
                     {{ p.method }}
                   </span>
+                  <span v-if="p.reversed_at" class="mt-1 block font-semibold text-slate-700">Reversed</span>
                 </td>
                 <td class="py-3 px-4 text-slate-500 max-w-xs truncate">{{ p.notes || 'Installment settlement' }}</td>
                 <td class="py-3 px-4 text-right font-extrabold text-emerald-700 text-sm">

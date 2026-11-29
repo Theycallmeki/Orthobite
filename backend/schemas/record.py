@@ -2,7 +2,7 @@ from datetime import date as py_date, datetime as py_datetime
 from decimal import Decimal
 from typing import Annotated, List, Optional, Dict, Any
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from models.record import PaymentMethod
 
@@ -44,7 +44,12 @@ class PaymentResponse(BaseModel):
     receipt_no: Optional[str] = None
     notes: Optional[str] = None
     has_consent: bool = False
+    reversed_at: Optional[py_datetime] = None
     created_at: py_datetime
+
+
+class PaymentReversalRequest(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
 class TreatmentRecordCreate(BaseModel):

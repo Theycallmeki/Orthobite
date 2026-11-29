@@ -29,6 +29,7 @@ const emit = defineEmits<{
         <li v-for="payment in record.payments" :key="payment.id" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
           <p class="text-slate-600">{{ formatDate(payment.payment_date) }} &middot; {{ payment.method }}<span v-if="payment.receipt_no"> &middot; {{ payment.receipt_no }}</span></p>
           <div class="flex items-center gap-2">
+            <span v-if="payment.reversed_at" class="font-semibold text-slate-700">Reversed</span>
             <span class="font-semibold text-slate-800">{{ formatCurrency(payment.amount) }}</span>
             <Button v-if="payment.has_consent" type="button" label="View signature" size="small" text :disabled="loadingConsent" @click="emit('viewPaymentConsent', payment.id)" />
           </div>

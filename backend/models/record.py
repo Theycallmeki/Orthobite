@@ -102,6 +102,11 @@ class Payment(Base):
         "PaymentCapture", back_populates="payment", uselist=False, lazy="selectin",
         cascade="all, delete-orphan",
     )
+    reversal = relationship("PaymentReversal", uselist=False, lazy="selectin")
+
+    @property
+    def reversed_at(self):
+        return self.reversal.created_at if self.reversal else None
 
     @property
     def has_consent(self) -> bool:
@@ -121,3 +126,12 @@ class PaymentCapture(Base):
     media_type = Column(String(30))
     reused_from_payment_id = Column(Integer)
     payment = relationship("Payment", back_populates="capture")
+
+
+class PaymentReversal(Base):
+    __tablename__ = "payment_reversals"
+
+    payment_id = Column(Integer, ForeignKey("payments.id", ondelete="RESTRICT"), primary_key=True)
+    actor_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    reason = Column(String(500), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

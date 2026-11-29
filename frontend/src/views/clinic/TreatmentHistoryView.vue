@@ -40,6 +40,10 @@ const termsSaving = ref(false)
 const termsError = ref('')
 const editTarget = ref<TreatmentRecordResponse | null>(null)
 const editStatus = ref('')
+const reversalTarget = ref<PaymentResponse | null>(null)
+const reversalReason = ref('')
+const reversalError = ref('')
+const reversing = ref(false)
 let historyRequest = 0
 let signatureRequest = 0
 const currency = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' })
@@ -104,6 +108,35 @@ function finishPayment(payment: PaymentResponse) {
   paymentTarget.value = null
   paymentStatus.value = payment.has_consent ? 'Payment and signature saved.' : 'Payment saved.'
   void loadHistory()
+}
+
+function openReversal(payment: PaymentResponse) {
+  reversalReason.value = ''
+  reversalError.value = ''
+  paymentStatus.value = ''
+  reversalTarget.value = payment
+}
+
+async function confirmReversal() {
+  const target = reversalTarget.value
+  const reason = reversalReason.value.trim()
+  if (!target || !reason || reversing.value) return
+  reversing.value = true
+  reversalError.value = ''
+  try {
+    const { data } = await recordsApi.reversePayment(target.id, reason)
+    if (reversalTarget.value?.id !== data.id || selectedPatient.value?.id !== data.patient_profile_id) return
+    reversalTarget.value = null
+    paymentStatus.value = 'Payment reversed. The ledger balance has been updated.'
+    void loadHistory()
+  } catch (err) {
+    const response = (err as { response?: { status?: number; data?: { detail?: unknown } } }).response
+    const detail = response?.data?.detail
+    reversalError.value = typeof detail === 'string' ? detail : 'Could not reverse the payment. Try again.'
+    if (response?.status === 409) void loadHistory()
+  } finally {
+    reversing.value = false
+  }
 }
 
 function editTreatment(record: TreatmentRecordResponse) {
@@ -180,6 +213,7 @@ watch(selectedPatient, () => {
   expandedTreatmentId.value = null
   editTarget.value = null
   editStatus.value = ''
+  reversalTarget.value = null
   paymentTarget.value = null
   paymentStatus.value = ''
   paymentError.value = ''
@@ -242,6 +276,7 @@ onBeforeUnmount(() => {
           <TabList class="min-w-0 sm:flex-1">
             <Tab value="history">Treatment History</Tab>
             <Tab value="balance">Down Payments &amp; Balances</Tab>
+            <Tab value="payments">Payments</Tab>
           </TabList>
           <div role="group" aria-label="Record view" class="inline-flex self-end rounded-lg border border-slate-200 bg-white p-0.5 sm:self-auto">
             <button
@@ -499,6 +534,23 @@ onBeforeUnmount(() => {
               </article>
             </template>
           </TabPanel>
+          <TabPanel value="payments" class="space-y-3">
+            <p v-if="!ledger.all_payments.length" class="app-panel p-4 text-sm text-slate-600">No payments recorded for this patient.</p>
+            <ul v-else class="app-panel divide-y divide-slate-200" aria-label="Patient payments">
+              <li v-for="payment in ledger.all_payments" :key="payment.id" class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                <div>
+                  <p class="font-semibold text-slate-900">{{ formatCurrency(payment.amount) }} · {{ payment.method }}</p>
+                  <p class="text-xs text-slate-600">{{ formatDate(payment.payment_date) }} · Payment #{{ payment.id }}<span v-if="payment.receipt_no"> · Receipt {{ payment.receipt_no }}</span></p>
+                  <p v-if="payment.reversed_at" class="text-xs font-semibold text-slate-700">Reversed {{ formatDate(payment.reversed_at) }}</p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <Button v-if="payment.has_consent" type="button" label="View signature" size="small" text :disabled="isLoadingConsent" @click="viewPaymentConsent(payment.id)" />
+                  <Button v-if="authStore.isAdmin && !payment.reversed_at" type="button" label="Reverse payment" severity="danger" size="small" outlined
+                    :aria-label="`Reverse payment #${payment.id}`" @click="openReversal(payment)" />
+                </div>
+              </li>
+            </ul>
+          </TabPanel>
         </TabPanels>
       </Tabs>
     </template>
@@ -514,6 +566,23 @@ onBeforeUnmount(() => {
     />
     <Dialog :visible="!!previewSignatureModalUrl" modal header="Patient Signature" class="w-[min(28rem,calc(100vw-2rem))]" @update:visible="closeSignaturePreview">
       <img v-if="previewSignatureModalUrl" :src="previewSignatureModalUrl" alt="Patient signature" class="mx-auto max-h-56 max-w-full object-contain" />
+    </Dialog>
+    <Dialog :visible="!!reversalTarget" modal header="Reverse payment" class="w-[min(28rem,calc(100vw-2rem))]"
+      :closable="!reversing" :close-on-escape="!reversing" @update:visible="reversalTarget = null">
+      <form v-if="reversalTarget && selectedPatient" class="space-y-3" @submit.prevent="confirmReversal">
+        <p class="text-sm">{{ patientName(selectedPatient) }} · Payment #{{ reversalTarget.id }} · {{ formatCurrency(reversalTarget.amount) }}</p>
+        <p class="text-sm text-slate-600">This adds the amount back to the balance. Handle any refund separately.</p>
+        <div>
+          <label for="payment-reversal-reason" class="app-form-label">Reason for reversal</label>
+          <textarea id="payment-reversal-reason" v-model="reversalReason" required maxlength="500" rows="3" :disabled="reversing"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <p v-if="reversalError" role="alert" class="text-sm text-rose-700">{{ reversalError }}</p>
+        <div class="flex flex-wrap justify-end gap-2">
+          <Button type="button" label="Cancel" outlined severity="secondary" :disabled="reversing" @click="reversalTarget = null" />
+          <Button type="submit" label="Confirm reversal" severity="danger" :loading="reversing" :disabled="!reversalReason.trim()" />
+        </div>
+      </form>
     </Dialog>
     <Dialog
       :visible="!!termsTarget"
