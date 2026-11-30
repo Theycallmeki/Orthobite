@@ -5,6 +5,7 @@ from typing import Optional, List
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from services.clinic_time import appointment_storage_time, clinic_time
 
 from models.doctor import AvailabilityRule, DoctorProfile, TimeOff
 from models.appointment import Appointment, AppointmentStatus
@@ -227,7 +228,7 @@ def generate_doctor_availability(
     """
     doc = get_doctor_profile_or_404(db, doctor_id)
 
-    now = datetime.now()
+    now = clinic_time(datetime.now(timezone.utc)).replace(tzinfo=None)
     if month_str:
         try:
             parts = month_str.split("-")
@@ -258,6 +259,7 @@ def generate_doctor_availability(
         rules_by_day.setdefault(r.day_of_week, []).append(r)
 
 
+    sqlite = db.get_bind().dialect.name == "sqlite"
     month_start = datetime(year, month, 1)
     month_end = datetime(year, month, num_days, 23, 59, 59)
     time_off_list = (
@@ -276,8 +278,8 @@ def generate_doctor_availability(
         .filter(
             Appointment.doctor_id == doctor_id,
             Appointment.status.in_([AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED]),
-            Appointment.start_time <= month_end,
-            Appointment.end_time >= month_start,
+            Appointment.start_time <= appointment_storage_time(month_end, sqlite=sqlite),
+            Appointment.end_time >= appointment_storage_time(month_start, sqlite=sqlite),
         )
         .all()
     )
@@ -314,8 +316,8 @@ def generate_doctor_availability(
 
                 if is_available:
                     for appt in booked_appointments:
-                        appt_start = appt.start_time.replace(tzinfo=None) if appt.start_time.tzinfo else appt.start_time
-                        appt_end = appt.end_time.replace(tzinfo=None) if appt.end_time.tzinfo else appt.end_time
+                        appt_start = clinic_time(appt.start_time).replace(tzinfo=None)
+                        appt_end = clinic_time(appt.end_time).replace(tzinfo=None)
                         if slot_start < appt_end and slot_end > appt_start:
                             is_available = False
                             break

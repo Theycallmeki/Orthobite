@@ -3,6 +3,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useAppointmentStore } from '@/stores/appointment'
 import { useDoctorStore } from '@/stores/doctor'
 import { useAuthStore } from '@/stores/auth'
+import RescheduleAppointmentDialog from '@/components/RescheduleAppointmentDialog.vue'
 import type { AppointmentQueryParams, AppointmentResponse, AppointmentStatus } from '@/api/appointment'
 import type { DoctorPublicResponse } from '@/api/doctor'
 import {
@@ -71,6 +72,14 @@ const adminBookingError = ref<string | null>(null)
 const cancellingAppointment = ref<AppointmentResponse | null>(null)
 const cancellationReason = ref<string>('')
 const isCancelling = ref<boolean>(false)
+const rescheduleTarget = ref<AppointmentResponse | null>(null)
+const rescheduleNotice = ref('')
+
+function finishReschedule(appointment: AppointmentResponse) {
+  rescheduleTarget.value = null
+  rescheduleNotice.value = `Appointment #${appointment.id} moved to ${formatDisplayDate(getAppointmentDate(appointment.start_time))} at ${formatTime(appointment.start_time)}.`
+  void fetchSchedule()
+}
 
 const editingNotesAppointment = ref<AppointmentResponse | null>(null)
 const visitNotesText = ref<string>('')
@@ -718,6 +727,12 @@ async function submitAdminBooking() {
             Notes
           </button>
 
+          <button v-if="(authStore.isSecretary || authStore.isAdmin) && (appt.status === 'pending' || appt.status === 'confirmed')"
+            type="button" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-50"
+            @click="rescheduleNotice = ''; rescheduleTarget = appt">
+            Reschedule
+          </button>
+
           <template v-if="appt.status === 'pending'">
             <button
               v-if="authStore.isSecretary"
@@ -763,6 +778,10 @@ async function submitAdminBooking() {
         </div>
       </div>
     </div>
+
+    <p v-if="rescheduleNotice" role="status" class="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{ rescheduleNotice }}</p>
+    <RescheduleAppointmentDialog v-if="rescheduleTarget" :appointment="rescheduleTarget"
+      @close="rescheduleTarget = null" @saved="finishReschedule" />
 
     <div
       v-if="cancellingAppointment"

@@ -97,6 +97,10 @@ export const appointmentsApi = {
     return apiClient.patch(`/appointments/${id}`, payload)
   },
 
+  rescheduleAppointment(id: number, startTime: string, endTime: string): Promise<AxiosResponse<AppointmentResponse>> {
+    return apiClient.patch(`/appointments/${id}/reschedule`, { start_time: startTime, end_time: endTime })
+  },
+
 
   updateAppointmentStatus(
     id: number,

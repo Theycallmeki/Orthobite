@@ -2,7 +2,7 @@ import json
 import base64
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, time, timedelta, timezone
 from io import BytesIO
 from uuid import uuid4
 
@@ -21,11 +21,15 @@ from config.settings import settings
 from controllers.analytics import get_revenue_report
 from controllers.auth import create_access_token
 from models.audit import AuditLog
+from models.appointment import Appointment, AppointmentStatus
+from models.doctor import AvailabilityRule, DoctorProfile, TimeOff
 from models.patient import Patient
 from models.patient_file import PatientFile, PatientFileVersion
 from models.record import PaymentReversal
 from models.users import User, UserRole
 from routes.patient import router as patient_router
+from routes.appointment import router as appointment_router
+from routes.doctor import router as doctor_router
 from routes.patient_file import router as file_router
 from routes.record import router as record_router
 from services.patient_files import MAX_MULTIPART_BODY_BYTES, MAX_PATIENT_FILE_SIZE_BYTES
@@ -61,6 +65,8 @@ def clinic(tmp_path, monkeypatch):
 
     app = FastAPI()
     app.include_router(patient_router)
+    app.include_router(appointment_router)
+    app.include_router(doctor_router)
     app.include_router(file_router)
     app.include_router(record_router)
 
@@ -162,6 +168,58 @@ def test_walk_in_billing_and_portal_link_keep_one_profile(clinic):
     with session() as db:
         events = db.query(AuditLog).filter_by(resource="patient_portal_link", resource_id=profile_id).all()
         assert len(events) == 1 and events[0].actor_id == ids["secretary"]
+
+
+def test_appointment_reschedule_uses_open_clinic_slots_and_role_rules(clinic):
+    client, session, ids, headers = clinic
+    day = (datetime.now(timezone.utc) + timedelta(days=7)).date()
+    with session() as db:
+        doctor = DoctorProfile(user_id=ids["doctor"])
+        db.add(doctor)
+        db.flush()
+        doctor_id = doctor.id
+        db.add(AvailabilityRule(doctor_id=doctor_id, day_of_week=day.weekday(), start_time=time(9),
+                                end_time=time(13), slot_duration_minutes=30))
+        db.add(TimeOff(doctor_id=doctor_id, start_datetime=datetime.combine(day, time(11, 30)),
+                       end_datetime=datetime.combine(day, time(12))))
+        db.commit()
+
+    def booking(start):
+        response = client.post("/appointments/", headers=headers["patient"], json={
+            "doctor_id": doctor_id, "start_time": f"{day}T{start}:00", "reason_for_visit": "Follow-up",
+        })
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    appointment_id = booking("10:00")
+    booking("11:00")
+    url = f"/appointments/{appointment_id}/reschedule"
+    assert client.patch(url, headers=headers["patient"], json={"start_time": f"{day}T11:00:00"}).status_code == 409
+    result = client.patch(url, headers=headers["patient"], json={"start_time": f"{day}T02:30:00Z"})
+    assert result.status_code == 200, result.text
+    assert result.json()["id"] == appointment_id and result.json()["status"] == "pending"
+    assert result.json()["formatted_time"] == "10:30 AM - 11:00 AM"
+    assert result.json()["reason_for_visit"] == "Follow-up"
+
+    availability = client.get(f"/doctors/{doctor_id}/availability", params={"month": str(day)[:7]}).json()
+    slots = next(item["slots"] for item in availability["days"] if item["date"] == str(day))
+    by_time = {slot["formatted_time"]: slot["is_available"] for slot in slots}
+    assert by_time["10:00 AM"] and not by_time["10:30 AM"]
+    assert not by_time["11:30 AM"]
+    assert client.patch(url, headers=headers["patient"], json={"start_time": f"{day}T11:30:00"}).status_code == 409
+
+    with session() as db:
+        db.get(Appointment, appointment_id).status = AppointmentStatus.CONFIRMED
+        db.commit()
+    change = {"start_time": f"{day}T12:00:00", "end_time": f"{day}T12:30:00"}
+    assert client.patch(url, headers=headers["patient"], json=change).status_code == 403
+    result = client.patch(url, headers=headers["secretary"], json=change)
+    assert result.status_code == 200 and result.json()["status"] == "confirmed"
+    assert result.json()["formatted_time"] == "12:00 PM - 12:30 PM"
+    with session() as db:
+        db.get(Appointment, appointment_id).status = AppointmentStatus.NO_SHOW
+        db.commit()
+    assert client.patch(url, headers=headers["secretary"], json=change).status_code == 400
 
 
 def test_treatment_corrections_are_role_limited_and_audited(clinic):
