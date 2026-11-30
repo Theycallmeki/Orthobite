@@ -2,6 +2,8 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAppointmentStore } from '@/stores/appointment'
+import { useAuthStore } from '@/stores/auth'
+import RescheduleAppointmentDialog from '@/components/RescheduleAppointmentDialog.vue'
 import type { AppointmentResponse, AppointmentStatus } from '@/api/appointment'
 import {
   Calendar,
@@ -24,6 +26,7 @@ import {
 
 const router = useRouter()
 const appointmentStore = useAppointmentStore()
+const authStore = useAuthStore()
 
 const activeTab = ref<'upcoming' | 'past' | 'cancelled' | 'all'>('upcoming')
 const searchQuery = ref<string>('')
@@ -31,6 +34,14 @@ const cancellingAppointment = ref<AppointmentResponse | null>(null)
 const cancellationReason = ref<string>('')
 const isCancelling = ref<boolean>(false)
 const cancelError = ref<string | null>(null)
+const rescheduleTarget = ref<AppointmentResponse | null>(null)
+const rescheduleNotice = ref('')
+
+function finishReschedule(appointment: AppointmentResponse) {
+  rescheduleTarget.value = null
+  rescheduleNotice.value = `Appointment moved to ${appointment.formatted_date || formatDate(appointment.start_time)} at ${appointment.formatted_time || formatTime(appointment.start_time, appointment.end_time)}.`
+  void fetchAppointments()
+}
 
 const presetCancelReasons = [
   'Schedule Conflict',
@@ -409,22 +420,33 @@ async function handleConfirmCancel() {
           </div>
         </div>
 
-        <div class="pt-3 border-t border-slate-100 flex items-center justify-between">
+        <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <span class="text-[11px] text-slate-400">
             Ref #{{ appt.id }}
           </span>
 
-          <button
-            v-if="canCancel(appt)"
-            type="button"
-            @click="openCancelModal(appt)"
-            class="text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition cursor-pointer"
-          >
-            Cancel Appointment
-          </button>
+          <div class="flex flex-wrap items-center gap-1">
+            <button v-if="authStore.isPatient && appt.patient_id === authStore.user?.id && appt.status === 'pending'"
+              type="button" class="rounded-lg px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-50"
+              @click="rescheduleNotice = ''; rescheduleTarget = appt">
+              Reschedule
+            </button>
+            <button
+              v-if="canCancel(appt)"
+              type="button"
+              @click="openCancelModal(appt)"
+              class="text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition cursor-pointer"
+            >
+              Cancel Appointment
+            </button>
+          </div>
         </div>
       </div>
     </div>
+
+    <p v-if="rescheduleNotice" role="status" class="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{ rescheduleNotice }}</p>
+    <RescheduleAppointmentDialog v-if="rescheduleTarget" :appointment="rescheduleTarget"
+      @close="rescheduleTarget = null" @saved="finishReschedule" />
 
     <div
       v-if="cancellingAppointment"

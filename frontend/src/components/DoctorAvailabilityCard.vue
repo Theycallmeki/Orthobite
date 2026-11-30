@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Clock } from 'lucide-vue-next'
 import Button from 'primevue/button'
 import { doctorsApi, type DayAvailability, type DoctorPublicResponse } from '@/api/doctor'
@@ -11,6 +11,7 @@ const days = ref<DayAvailability[]>([])
 const selectedDate = ref('')
 const loading = ref(true)
 const failed = ref(false)
+let request = 0
 const selectedDay = computed(() => days.value.find((day) => day.date === selectedDate.value))
 const openTimes = computed(() => [...new Set(selectedDay.value?.slots
   .filter((slot) => slot.is_available)
@@ -32,21 +33,23 @@ function formatDate(date: string) {
 }
 
 async function loadAvailability() {
+  const current = ++request
   loading.value = true
   failed.value = false
   try {
     const { data } = await doctorsApi.getDoctorAvailability(props.doctor.id, props.month)
+    if (current !== request) return
     days.value = data.days
     selectedDate.value = days.value.find((day) => day.slots.some((slot) => slot.is_available))?.date
       ?? days.value[0]?.date ?? ''
   } catch {
-    failed.value = true
+    if (current === request) failed.value = true
   } finally {
-    loading.value = false
+    if (current === request) loading.value = false
   }
 }
 
-onMounted(loadAvailability)
+watch(() => [props.doctor.id, props.month], loadAvailability, { immediate: true })
 </script>
 
 <template>
@@ -63,6 +66,9 @@ onMounted(loadAvailability)
       </div>
 
       <div class="mt-4">
+        <slot name="month-controls" />
+      </div>
+      <div class="mt-3">
         <p v-if="loading" role="status" class="text-sm text-slate-600">Loading available times…</p>
         <div v-else-if="failed">
           <p role="status" class="text-sm text-slate-600">Couldn’t load this schedule.</p>

@@ -74,36 +74,9 @@ onMounted(loadDoctors)
       </section>
 
       <section id="doctor-availability" aria-labelledby="availability-heading" class="mx-auto max-w-6xl scroll-mt-6 px-5 py-12 sm:px-8 sm:py-16">
-        <div class="mb-7 flex flex-col gap-5 border-b border-teal-950/10 pb-6 lg:flex-row lg:items-end lg:justify-between">
-          <div>
+        <div class="mb-7 border-b border-teal-950/10 pb-6">
             <h2 id="availability-heading" class="text-3xl font-semibold tracking-tight sm:text-4xl">Doctor availability</h2>
             <p class="mt-2 text-slate-600">Choose a doctor and date to see open appointment times in clinic local time.</p>
-          </div>
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <span class="flex items-center gap-2 font-semibold text-teal-950" aria-live="polite">
-              <CalendarDays class="size-5 text-teal-700" aria-hidden="true" />
-              {{ monthLabel }}
-            </span>
-            <div v-if="doctors.length" class="flex gap-2" aria-label="Change availability month" role="group">
-              <Button
-                type="button"
-                label="Previous"
-                size="small"
-                severity="secondary"
-                outlined
-                :disabled="monthOffset === 0"
-                @click="monthOffset--"
-              />
-              <Button
-                type="button"
-                label="Next"
-                size="small"
-                severity="secondary"
-                outlined
-                @click="monthOffset++"
-              />
-            </div>
-          </div>
         </div>
 
         <p v-if="loading" role="status" class="app-panel p-6 text-slate-600">Loading doctors…</p>
@@ -130,10 +103,24 @@ onMounted(loadDoctors)
           </div>
           <DoctorAvailabilityCard
             v-if="selectedDoctor"
-            :key="`${selectedDoctor.id}-${monthKey}`"
             :doctor="selectedDoctor"
             :month="monthKey"
-          />
+          >
+            <template #month-controls>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="flex items-center gap-1.5 text-sm font-semibold text-teal-950" aria-live="polite">
+                  <CalendarDays class="size-4 text-teal-700" aria-hidden="true" />
+                  {{ monthLabel }}
+                </span>
+                <div class="flex gap-1.5" aria-label="Change availability month" role="group">
+                  <Button type="button" label="Previous" size="small" severity="secondary" outlined
+                    :disabled="monthOffset === 0" @click="monthOffset--" />
+                  <Button type="button" label="Next" size="small" severity="secondary" outlined
+                    @click="monthOffset++" />
+                </div>
+              </div>
+            </template>
+          </DoctorAvailabilityCard>
         </div>
       </section>
     </main>

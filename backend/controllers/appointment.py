@@ -9,6 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from config.settings import settings
+from services.clinic_time import appointment_storage_time, clinic_time
 
 logger = logging.getLogger("orthobite.appointment")
 
@@ -69,8 +70,8 @@ def to_appointment_response(appt: Appointment) -> AppointmentResponse:
             phone=appt.patient.phone,
         )
 
-    formatted_date = appt.start_time.strftime("%A, %b %d, %Y")
-    formatted_time = f"{appt.start_time.strftime('%I:%M %p')} - {appt.end_time.strftime('%I:%M %p')}"
+    formatted_date = clinic_time(appt.start_time).strftime("%A, %b %d, %Y")
+    formatted_time = f"{clinic_time(appt.start_time).strftime('%I:%M %p')} - {clinic_time(appt.end_time).strftime('%I:%M %p')}"
 
     return AppointmentResponse(
         id=appt.id,
@@ -129,15 +130,15 @@ def check_booking_conflicts(
             detail="Appointment start time must be strictly before end time.",
         )
 
-    now = datetime.now(timezone.utc if start_time.tzinfo else None)
-    if start_time < now:
+    local_start, local_end = clinic_time(start_time), clinic_time(end_time)
+    if local_start < datetime.now(timezone.utc):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot book an appointment in the past.",
         )
 
 
-    doctor = db.query(DoctorProfile).filter(DoctorProfile.id == doctor_id).first()
+    doctor = db.query(DoctorProfile).filter(DoctorProfile.id == doctor_id).with_for_update().first()
     if not doctor:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -150,12 +151,14 @@ def check_booking_conflicts(
         )
 
 
+    # Serialize bookings for this patient even when they use different doctors.
+    db.query(User.id).filter(User.id == patient_id).with_for_update().first()
     time_off = (
         db.query(TimeOff)
         .filter(
             TimeOff.doctor_id == doctor_id,
-            TimeOff.start_datetime < end_time,
-            TimeOff.end_datetime > start_time,
+            TimeOff.start_datetime < local_end.replace(tzinfo=None),
+            TimeOff.end_datetime > local_start.replace(tzinfo=None),
         )
         .first()
     )
@@ -171,16 +174,16 @@ def check_booking_conflicts(
         db.query(AvailabilityRule)
         .filter(
             AvailabilityRule.doctor_id == doctor_id,
-            AvailabilityRule.day_of_week == start_time.weekday(),
+            AvailabilityRule.day_of_week == local_start.weekday(),
             AvailabilityRule.is_active == True,
         )
         .all()
     )
     if day_rules:
 
-        start_t = start_time.time()
-        end_t = end_time.time()
-        within_rule = any(
+        start_t = local_start.time()
+        end_t = local_end.time()
+        within_rule = local_start.date() == local_end.date() and any(
             rule.start_time <= start_t and rule.end_time >= end_t
             for rule in day_rules
         )
@@ -235,6 +238,9 @@ def book_appointment(
     - If booked by secretary or admin: target_patient_id is provided in the admin schema.
     """
     patient_id = target_patient_id if target_patient_id is not None else current_user.id
+    sqlite = db.get_bind().dialect.name == "sqlite"
+    if sqlite:
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
 
     patient_user = db.query(User).filter(User.id == patient_id).first()
     if not patient_user or not patient_user.is_active:
@@ -244,35 +250,29 @@ def book_appointment(
         )
 
 
-    patient_record = db.query(Patient).filter(Patient.user_id == patient_id).first()
-    if not patient_record:
-        patient_record = Patient(
-            user_id=patient_id,
-            full_name=patient_user.full_name.strip() or None,
-            phone=patient_user.phone,
-        )
-        db.add(patient_record)
-        db.flush()
-
-
-    end_time = data.end_time
-    if not end_time:
-        duration_mins = compute_slot_duration(db, data.doctor_id, data.start_time)
-        end_time = data.start_time + timedelta(minutes=duration_mins)
+    start_time = appointment_storage_time(data.start_time, sqlite=sqlite)
+    if data.end_time:
+        end_time = appointment_storage_time(data.end_time, sqlite=sqlite)
+    else:
+        duration_mins = compute_slot_duration(db, data.doctor_id, start_time)
+        end_time = start_time + timedelta(minutes=duration_mins)
 
 
     check_booking_conflicts(
         db=db,
         doctor_id=data.doctor_id,
         patient_id=patient_id,
-        start_time=data.start_time,
+        start_time=start_time,
         end_time=end_time,
     )
+
+    if not db.query(Patient.id).filter_by(user_id=patient_id).first():
+        db.add(Patient(user_id=patient_id, full_name=patient_user.full_name.strip() or None, phone=patient_user.phone))
 
     appointment = Appointment(
         patient_id=patient_id,
         doctor_id=data.doctor_id,
-        start_time=data.start_time,
+        start_time=start_time,
         end_time=end_time,
         status=AppointmentStatus.PENDING,
         reason_for_visit=data.reason_for_visit,
@@ -298,8 +298,8 @@ def get_patient_appointments(
     if status_filter:
         query = query.filter(Appointment.status == status_filter)
 
-    now = datetime.now()
     if upcoming_only:
+        now = appointment_storage_time(datetime.now(timezone.utc), sqlite=db.get_bind().dialect.name == "sqlite")
         query = query.filter(Appointment.start_time >= now).order_by(Appointment.start_time.asc())
     else:
         query = query.order_by(Appointment.start_time.desc())
@@ -362,8 +362,9 @@ def list_secretary_appointments(
     query = db.query(Appointment)
 
     if upcoming_only:
+        now = appointment_storage_time(datetime.now(timezone.utc), sqlite=db.get_bind().dialect.name == "sqlite")
         query = query.filter(
-            Appointment.start_time >= datetime.now(timezone.utc),
+            Appointment.start_time >= now,
             Appointment.status.in_([AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED]),
         )
 
@@ -493,6 +494,9 @@ def reschedule_appointment(
     data: AppointmentUpdate,
 ) -> AppointmentResponse:
     """Reschedule an existing appointment to a new date and time."""
+    sqlite = db.get_bind().dialect.name == "sqlite"
+    if sqlite:
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     appt = get_appointment_or_404(db, appointment_id, for_update=True)
 
 
@@ -509,15 +513,16 @@ def reschedule_appointment(
             detail="Contact the clinic secretary to reschedule an approved appointment.",
         )
 
-    if appt.status in (AppointmentStatus.COMPLETED, AppointmentStatus.CANCELLED):
+    if appt.status not in (AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot reschedule an appointment with status '{appt.status.value}'.",
         )
 
-    new_start = data.start_time or appt.start_time
-    new_end = data.end_time
-    if not new_end:
+    new_start = appointment_storage_time(data.start_time or appt.start_time, sqlite=sqlite)
+    if data.end_time:
+        new_end = appointment_storage_time(data.end_time, sqlite=sqlite)
+    else:
         duration = appt.end_time - appt.start_time
         new_end = new_start + duration
 
