@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
 import {
   Calendar,
+  CalendarCog,
   Clock,
   BookOpen,
   MessageSquare,
@@ -52,6 +53,9 @@ const navLinks = computed(() => {
       { name: 'Appointments', path: '/clinic/appointments', icon: Calendar },
       { name: 'Patient Records', path: '/clinic/records', icon: ClipboardList },
     )
+    if (authStore.isDoctor) {
+      links.push({ name: 'Booking Settings', path: '/clinic/booking-settings', icon: CalendarCog })
+    }
     if (authStore.isSecretary) {
       links.push({
         name: 'Live Chat',
@@ -73,7 +77,7 @@ const navLinks = computed(() => {
 })
 
 function isNavActive(path: string) {
-  return route.path === path || (path === '/clinic/appointments' && route.name === 'clinic-booking-settings')
+  return route.path === path
 }
 
 function handleLogout() {

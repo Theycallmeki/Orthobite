@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { CalendarDays, ChevronDown } from 'lucide-vue-next'
+import { CalendarDays, ChevronDown, Navigation } from 'lucide-vue-next'
 import Button from 'primevue/button'
 import { doctorsApi, type DoctorPublicResponse } from '@/api/doctor'
 import AppBrand from '@/components/AppBrand.vue'
 import DoctorAvailabilityCard from '@/components/DoctorAvailabilityCard.vue'
+
+const clinicCoordinates = encodeURIComponent('15.078074613629717,120.64155159205217')
+const clinicMapUrl = `https://www.google.com/maps?q=${clinicCoordinates}&z=17&output=embed`
+const clinicDirectionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${clinicCoordinates}`
 
 const clinicDate = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric',
@@ -52,9 +56,10 @@ onMounted(loadDoctors)
     <header class="border-b border-slate-200 bg-white">
       <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
         <AppBrand />
-        <a href="#doctor-availability" class="rounded-md text-sm font-semibold text-teal-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">
-          Doctor availability
-        </a>
+        <nav aria-label="Homepage" class="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 text-sm font-semibold text-teal-800">
+          <a href="#doctor-availability" class="rounded-md hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">Doctor availability</a>
+          <a href="#clinic-location" class="rounded-md hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">Find us</a>
+        </nav>
       </div>
     </header>
 
@@ -123,7 +128,23 @@ onMounted(loadDoctors)
           </DoctorAvailabilityCard>
         </div>
       </section>
+      <section id="clinic-location" aria-labelledby="location-heading" class="mx-auto max-w-6xl scroll-mt-6 px-5 pb-12 sm:px-8 sm:pb-16">
+        <h2 id="location-heading" class="mb-5 text-3xl font-semibold tracking-tight sm:text-4xl">Clinic location</h2>
+        <div class="app-panel overflow-hidden">
+          <iframe :src="clinicMapUrl" title="OrthoBite clinic location on Google Maps"
+            loading="lazy" referrerpolicy="no-referrer" allowfullscreen class="block h-72 w-full border-0 sm:h-96" />
+          <div class="flex justify-end border-t border-slate-200 px-4 py-3 sm:px-5">
+            <a :href="clinicDirectionsUrl" target="_blank" rel="noopener noreferrer"
+              class="inline-flex min-h-10 items-center gap-2 rounded-lg app-primary-action px-4 py-2 text-sm font-semibold">
+              <Navigation class="size-4" aria-hidden="true" /> Get directions
+            </a>
+          </div>
+        </div>
+      </section>
     </main>
+    <footer class="border-t border-slate-200 bg-white px-5 py-4 text-center text-xs text-slate-500">
+      &copy; {{ year }} OrthoBite Orthodontics. All rights reserved.
+    </footer>
   </div>
 </template>
 

@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth'
 import { patientName, useClinicPatientSelection } from '@/composables/useClinicPatientSelection'
 import PatientProfileDialog from '@/components/PatientProfileDialog.vue'
 import PatientPortalLinkDialog from '@/components/PatientPortalLinkDialog.vue'
+import ScrollableRecordsTable from '@/components/ScrollableRecordsTable.vue'
 import PatientRowActions from '@/components/PatientRowActions.vue'
 import ToothMatrix from '@/components/ToothMatrix.vue'
 import {
@@ -412,12 +413,10 @@ async function handleSaveTreatmentRecord() {
       <p v-else-if="!filteredPatients.length" role="status" class="text-sm text-slate-600">
         {{ patients.length ? 'No patients match your filters.' : 'No patients available.' }}
       </p>
-      <div
+      <ScrollableRecordsTable
         v-else-if="patientView === 'Table'"
-        role="region"
-        aria-label="Patient table"
-        tabindex="0"
-        class="max-h-64 overflow-auto rounded-lg border border-slate-200 focus-visible:outline-2 focus-visible:outline-teal-700"
+        label="Patient table"
+        viewport-class="max-h-64 rounded-lg border border-slate-200"
       >
         <table aria-label="Patients" class="w-full min-w-[44rem] table-fixed text-left text-sm">
           <thead class="sticky top-0 z-10 bg-slate-50 text-xs text-slate-600 shadow-xs">
@@ -472,7 +471,7 @@ async function handleSaveTreatmentRecord() {
             </tr>
           </tbody>
         </table>
-      </div>
+      </ScrollableRecordsTable>
       <div v-else class="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-2.5 max-h-40 overflow-y-auto p-1">
         <div
           v-for="pat in filteredPatients"

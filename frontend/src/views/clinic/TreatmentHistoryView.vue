@@ -15,6 +15,7 @@ import { recordsApi, type PatientLedgerSummary, type PaymentResponse, type Treat
 import RecordPaymentDialog from '@/components/RecordPaymentDialog.vue'
 import TreatmentRecordDetails from '@/components/TreatmentRecordDetails.vue'
 import TreatmentEditDialog from '@/components/TreatmentEditDialog.vue'
+import ScrollableRecordsTable from '@/components/ScrollableRecordsTable.vue'
 import { patientName, useClinicPatientSelection } from '@/composables/useClinicPatientSelection'
 import { useAuthStore } from '@/stores/auth'
 
@@ -313,8 +314,8 @@ onBeforeUnmount(() => {
                 <p>No prior treatment records logged for this patient.</p>
               </div>
 
-              <div v-else-if="recordView === 'Table'" tabindex="0" role="region" aria-label="Treatment records table"
-                class="max-h-96 overflow-auto rounded-lg border border-slate-200 focus-visible:outline-2 focus-visible:outline-teal-700">
+              <ScrollableRecordsTable v-else-if="recordView === 'Table'" label="Treatment records table"
+                viewport-class="max-h-96 rounded-lg border border-slate-200">
                 <table aria-label="Treatment records" class="w-full min-w-[48rem] text-left text-sm">
                   <thead class="sticky top-0 z-10 bg-slate-50 text-xs text-slate-700 shadow-xs">
                     <tr>
@@ -366,7 +367,7 @@ onBeforeUnmount(() => {
                     </template>
                   </tbody>
                 </table>
-              </div>
+              </ScrollableRecordsTable>
 
               <div v-else class="space-y-3">
                 <div
@@ -447,8 +448,8 @@ onBeforeUnmount(() => {
               <span class="text-sm text-slate-600">Total paid: {{ formatCurrency(ledger.total_amount_paid) }}</span>
             </section>
             <p v-if="!balanceRecords.length" class="app-panel p-4 text-sm text-slate-600">No outstanding treatment charges or down payment plans.</p>
-            <div v-else-if="recordView === 'Table'" tabindex="0" role="region" aria-label="Down payment and balance table"
-              class="app-panel max-h-96 overflow-auto focus-visible:outline-2 focus-visible:outline-teal-700">
+            <ScrollableRecordsTable v-else-if="recordView === 'Table'" label="Down payment and balance table"
+              viewport-class="app-panel max-h-96">
               <table aria-label="Down payments and balances" class="w-full min-w-[53rem] text-left text-sm">
                 <thead class="sticky top-0 z-10 bg-slate-50 text-xs text-slate-700 shadow-xs">
                   <tr>
@@ -487,7 +488,7 @@ onBeforeUnmount(() => {
                   </tr>
                 </tbody>
               </table>
-            </div>
+            </ScrollableRecordsTable>
             <template v-else>
               <article v-for="record in balanceRecords" :key="record.id" class="app-panel space-y-4 p-5">
                 <div class="flex flex-wrap items-center justify-between gap-3">
