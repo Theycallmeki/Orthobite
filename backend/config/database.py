@@ -51,6 +51,17 @@ def migrate_patient_profile_names(database_engine: Engine) -> None:
         """)
 
 
+def migrate_reschedule_notice_type(database_engine: Engine) -> None:
+    if database_engine.dialect.name == "postgresql":
+        with database_engine.begin() as connection:
+            has_value = connection.exec_driver_sql("""
+                SELECT 1 FROM pg_catalog.pg_enum
+                WHERE enumtypid = 'notificationtype'::regtype AND enumlabel = 'RESCHEDULE_NOTICE'
+            """).scalar()
+            if not has_value:
+                connection.exec_driver_sql("ALTER TYPE notificationtype ADD VALUE IF NOT EXISTS 'RESCHEDULE_NOTICE'")
+
+
 def get_db():
     """FastAPI dependency — yields a DB session and closes it after the request."""
     db = SessionLocal()

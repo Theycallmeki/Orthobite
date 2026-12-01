@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from config.database import Base, get_db
+from config.database import Base, get_db, migrate_reschedule_notice_type
 from config.record_migration import migrate_record_profiles
 from config.settings import settings
 from controllers.analytics import get_revenue_report
@@ -23,6 +23,7 @@ from controllers.auth import create_access_token
 from models.audit import AuditLog
 from models.appointment import Appointment, AppointmentStatus
 from models.doctor import AvailabilityRule, DoctorProfile, TimeOff
+from models.notification import NotificationLog, NotificationStatus, NotificationType
 from models.patient import Patient
 from models.patient_file import PatientFile, PatientFileVersion
 from models.record import PaymentReversal
@@ -32,6 +33,7 @@ from routes.appointment import router as appointment_router
 from routes.doctor import router as doctor_router
 from routes.patient_file import router as file_router
 from routes.record import router as record_router
+from services.brevo import brevo_service
 from services.patient_files import MAX_MULTIPART_BODY_BYTES, MAX_PATIENT_FILE_SIZE_BYTES
 
 
@@ -170,8 +172,24 @@ def test_walk_in_billing_and_portal_link_keep_one_profile(clinic):
         assert len(events) == 1 and events[0].actor_id == ids["secretary"]
 
 
-def test_appointment_reschedule_uses_open_clinic_slots_and_role_rules(clinic):
+def test_appointment_reschedule_uses_open_clinic_slots_and_role_rules(clinic, monkeypatch):
     client, session, ids, headers = clinic
+    engine = session.kw["bind"]
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as connection:
+            connection.exec_driver_sql("ALTER TYPE notificationtype RENAME VALUE 'RESCHEDULE_NOTICE' TO 'OLD_TEST_VALUE'")
+        migrate_reschedule_notice_type(engine)
+        migrate_reschedule_notice_type(engine)
+
+    emails = []
+
+    def send_email(recipient, name, subject, body):
+        emails.append((recipient, subject, body))
+        if len(emails) == 2:
+            return {"status": "failed", "detail": "Test delivery failure"}
+        return {"status": "simulated", "message_id": "sim-reschedule"}
+
+    monkeypatch.setattr(brevo_service, "send_email", send_email)
     day = (datetime.now(timezone.utc) + timedelta(days=7)).date()
     with session() as db:
         doctor = DoctorProfile(user_id=ids["doctor"])
@@ -195,11 +213,18 @@ def test_appointment_reschedule_uses_open_clinic_slots_and_role_rules(clinic):
     booking("11:00")
     url = f"/appointments/{appointment_id}/reschedule"
     assert client.patch(url, headers=headers["patient"], json={"start_time": f"{day}T11:00:00"}).status_code == 409
+    assert not emails
     result = client.patch(url, headers=headers["patient"], json={"start_time": f"{day}T02:30:00Z"})
     assert result.status_code == 200, result.text
     assert result.json()["id"] == appointment_id and result.json()["status"] == "pending"
     assert result.json()["formatted_time"] == "10:30 AM - 11:00 AM"
     assert result.json()["reason_for_visit"] == "Follow-up"
+    assert emails[0][:2] == ("patient@example.com", "OrthoBite appointment rescheduled")
+    assert "Previous time:</strong>" in emails[0][2] and "10:00 AM to 10:30 AM" in emails[0][2]
+    assert "New time:</strong>" in emails[0][2] and "10:30 AM to 11:00 AM" in emails[0][2]
+    assert "Philippine time" in emails[0][2]
+    assert client.patch(url, headers=headers["patient"], json={"start_time": f"{day}T10:30:00"}).status_code == 200
+    assert len(emails) == 1
 
     availability = client.get(f"/doctors/{doctor_id}/availability", params={"month": str(day)[:7]}).json()
     slots = next(item["slots"] for item in availability["days"] if item["date"] == str(day))
@@ -217,9 +242,13 @@ def test_appointment_reschedule_uses_open_clinic_slots_and_role_rules(clinic):
     assert result.status_code == 200 and result.json()["status"] == "confirmed"
     assert result.json()["formatted_time"] == "12:00 PM - 12:30 PM"
     with session() as db:
+        logs = db.query(NotificationLog).filter_by(appointment_id=appointment_id, type=NotificationType.RESCHEDULE_NOTICE).order_by(NotificationLog.id).all()
+        assert [log.status for log in logs] == [NotificationStatus.SIMULATED, NotificationStatus.FAILED]
+        assert logs[0].sent_at and logs[1].sent_at is None and logs[1].error_message == "Test delivery failure"
         db.get(Appointment, appointment_id).status = AppointmentStatus.NO_SHOW
         db.commit()
     assert client.patch(url, headers=headers["secretary"], json=change).status_code == 400
+    assert len(emails) == 2
 
 
 def test_treatment_corrections_are_role_limited_and_audited(clinic):

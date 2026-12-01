@@ -193,6 +193,30 @@ def scan_and_send_reminders(db: Optional[Session] = None) -> Dict[str, Any]:
     return summary
 
 
+def dispatch_reschedule_notice(db: Session, notice: NotificationLog, recipient_name: str, body: str) -> None:
+    """Finish the notification log created with the appointment update."""
+    try:
+        result = brevo_service.send_email(notice.recipient, recipient_name, notice.subject, body)
+    except Exception:
+        logger.exception("Could not send reschedule notice %s", notice.id)
+        result = {"status": "failed", "detail": "The email provider could not be reached."}
+
+    notice.status = {
+        "sent": NotificationStatus.SENT,
+        "simulated": NotificationStatus.SIMULATED,
+    }.get(result["status"], NotificationStatus.FAILED)
+    notice.brevo_message_id = result.get("message_id")
+    if notice.status == NotificationStatus.FAILED:
+        notice.error_message = result.get("detail")
+    else:
+        notice.sent_at = datetime.now(timezone.utc)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Could not update the reschedule notification log")
+
+
 def dispatch_booking_confirmation(db: Session, appointment_id: int) -> Optional[NotificationLog]:
     """Sends immediate booking confirmation email and creates NotificationLog."""
     try:
