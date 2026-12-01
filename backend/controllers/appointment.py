@@ -16,8 +16,11 @@ logger = logging.getLogger("orthobite.appointment")
 
 from models.appointment import Appointment, AppointmentStatus
 from models.doctor import AvailabilityRule, DoctorProfile, TimeOff
+from models.notification import NotificationLog, NotificationType
 from models.patient import Patient
 from models.users import User, UserRole
+from services.brevo import render_reschedule_notice_template
+from services.scheduler import dispatch_reschedule_notice
 from schemas.appointment import (
     AppointmentCreate,
     AppointmentDoctorSummary,
@@ -536,6 +539,17 @@ def reschedule_appointment(
         exclude_appointment_id=appt.id,
     )
 
+    notice = None
+    slot_changed = (clinic_time(appt.start_time), clinic_time(appt.end_time)) != (clinic_time(new_start), clinic_time(new_end))
+    if slot_changed and appt.patient and appt.patient.email:
+        recipient_name = appt.patient.full_name
+        doctor_name = appt.doctor.user.full_name if appt.doctor and appt.doctor.user else "your doctor"
+        body = render_reschedule_notice_template(recipient_name, doctor_name, appt.start_time, appt.end_time, new_start, new_end)
+        notice = NotificationLog(appointment_id=appt.id, recipient=appt.patient.email,
+                                 type=NotificationType.RESCHEDULE_NOTICE, subject="OrthoBite appointment rescheduled",
+                                 scheduled_for=new_start)
+        db.add(notice)
+
     appt.start_time = new_start
     appt.end_time = new_end
     if data.reason_for_visit:
@@ -544,5 +558,7 @@ def reschedule_appointment(
         appt.notes = data.notes
 
     db.commit()
+    if notice is not None:
+        dispatch_reschedule_notice(db, notice, recipient_name, body)
     db.refresh(appt)
     return to_appointment_response(appt)

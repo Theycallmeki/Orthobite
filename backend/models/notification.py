@@ -8,6 +8,7 @@ from config.database import Base
 class NotificationType(str, enum.Enum):
     BOOKING_CONFIRMATION = "booking_confirmation"
     CANCELLATION_NOTICE = "cancellation_notice"
+    RESCHEDULE_NOTICE = "reschedule_notice"
     REMINDER_24H = "reminder_24h"
     REMINDER_2H = "reminder_2h"
 

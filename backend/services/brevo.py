@@ -1,9 +1,12 @@
 import logging
 import uuid
+from datetime import datetime
+from html import escape
 from typing import Dict, Any, Optional
 import requests
 
 from config.settings import settings
+from services.clinic_time import clinic_time
 
 logger = logging.getLogger("orthobite.brevo")
 
@@ -84,6 +87,25 @@ def _render_email_wrapper(title: str, content_html: str, action_url: Optional[st
     </table>
 </body>
 </html>"""
+
+
+def render_reschedule_notice_template(
+    patient_name: str, doctor_name: str, old_start: datetime, old_end: datetime, new_start: datetime, new_end: datetime,
+) -> str:
+    def slot(start: datetime, end: datetime) -> str:
+        local_start, local_end = clinic_time(start), clinic_time(end)
+        end_format = "%I:%M %p" if local_start.date() == local_end.date() else "%A, %B %d, %Y at %I:%M %p"
+        return f"{local_start:%A, %B %d, %Y at %I:%M %p} to {local_end.strftime(end_format)}"
+
+    return _render_email_wrapper("Appointment rescheduled", f"""
+        <p>Hi {escape(patient_name)},</p>
+        <p>Your OrthoBite appointment with {escape(doctor_name)} has moved.</p>
+        <ul>
+            <li><strong>Previous time:</strong> {slot(old_start, old_end)}</li>
+            <li><strong>New time:</strong> {slot(new_start, new_end)}</li>
+        </ul>
+        <p>Both times are in Philippine time.</p>
+    """)
 
 
 def render_booking_confirmation_template(
