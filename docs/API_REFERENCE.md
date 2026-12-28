@@ -1,6 +1,6 @@
 # API Reference & Data Contracts
 
-This document provides a comprehensive index of all RESTful HTTP endpoints and WebSocket protocols exposed by the OrthoBite FastAPI backend.
+This document provides a comprehensive index of all RESTful HTTP endpoints and WebSocket protocols exposed by the OrthoBite server.
 
 ---
 
